@@ -1,7 +1,6 @@
 [Unit]
 Description=Load archflip hardware modules (Wi-Fi, Battery, ADSP Audio)
-DefaultDependencies=no
-After=local-fs.target systemd-udev-settle.service
+After=local-fs.target
 Before=NetworkManager.service sddm.service archflip-pd-mapper.service
 
 [Service]

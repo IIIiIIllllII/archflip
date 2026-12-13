@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Pure Wayland/KWin hinge switcher for Samsung Galaxy Z Flip 3 (archflip).
-- Unfold (SW_LID=0): Main DSI-1 ON (landscape left), Cover DSI-2 OFF
-- Fold   (SW_LID=1): Cover DSI-2 ON (rotated 90deg right, 512x260), Main DSI-1 OFF
+- Unfold (SW_LID=0): Close cover workspace overlay, Main DSI-1 ON (landscape), Cover DSI-2 OFF
+- Fold   (SW_LID=1): Cover DSI-2 ON (90deg right, 512x260), launch fullscreen cover workspace
 """
 import glob
 import os
+import signal
 import struct
 import subprocess
+import time
 
 EV_SW = 0x05
 SW_LID = 0x00
@@ -15,6 +17,8 @@ EVENT_SIZE = struct.calcsize(EVENT_FMT)
 
 MAIN_BL = "/sys/class/backlight/ae94000.dsi.0"
 COVER_BL = "/sys/class/backlight/ae96000.dsi.0"
+
+cover_proc = None
 
 
 def find_lid_evdev():
@@ -38,12 +42,16 @@ def set_bl(path, power, brightness):
         pass
 
 
-def kscreen(args):
+def get_wayland_display():
     socks = sorted(glob.glob("/run/user/1000/wayland-*"))
     socks = [s for s in socks if not s.endswith(".lock")]
-    if not socks:
+    return os.path.basename(socks[0]) if socks else None
+
+
+def kscreen(args):
+    ws = get_wayland_display()
+    if not ws:
         return
-    ws = os.path.basename(socks[0])
     subprocess.run(
         [
             "su", "-s", "/bin/sh", "alarm", "-c",
@@ -55,7 +63,39 @@ def kscreen(args):
     )
 
 
+def stop_cover_ui():
+    global cover_proc
+    if cover_proc is not None and cover_proc.poll() is None:
+        try:
+            os.killpg(os.getpgid(cover_proc.pid), signal.SIGTERM)
+        except OSError:
+            pass
+    cover_proc = None
+    subprocess.run(["pkill", "-f", "archflip-cover-dash"], check=False)
+
+
+def start_cover_ui():
+    global cover_proc
+    stop_cover_ui()
+    ws = get_wayland_display()
+    if not ws:
+        return
+    cmd = (
+        f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} "
+        "konsole --fullscreen --hide-menubar --hide-tabbar "
+        "-p 'Appearance/Font=DejaVu Sans Mono,7,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' "
+        "-e /usr/local/bin/archflip-cover-dash"
+    )
+    cover_proc = subprocess.Popen(
+        ["su", "-s", "/bin/sh", "alarm", "-c", cmd],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def on_unfold():
+    stop_cover_ui()
     set_bl(COVER_BL, 4, 0)
     kscreen("output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable")
     set_bl(MAIN_BL, 0, 2047)
@@ -65,6 +105,8 @@ def on_fold():
     set_bl(MAIN_BL, 4, 0)
     kscreen("output.DSI-2.enable output.DSI-2.rotation.right output.DSI-1.disable")
     set_bl(COVER_BL, 0, 255)
+    time.sleep(0.25)
+    start_cover_ui()
 
 
 def main():
@@ -78,10 +120,10 @@ def main():
             _, _, ev_type, code, value = struct.unpack(EVENT_FMT, data)
             if ev_type == EV_SW and code == SW_LID:
                 if value == 1:
-                    print("archflip-hinge-plasma: FOLD -> DSI-2 (right 90deg)", flush=True)
+                    print("archflip-hinge-plasma: FOLD -> DSI-2 cover workspace", flush=True)
                     on_fold()
                 else:
-                    print("archflip-hinge-plasma: UNFOLD -> DSI-1 (left 90deg)", flush=True)
+                    print("archflip-hinge-plasma: UNFOLD -> DSI-1 main plasma", flush=True)
                     on_unfold()
 
 

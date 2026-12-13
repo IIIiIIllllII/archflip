@@ -57,8 +57,17 @@ def configure_kwin():
     )
 
 
+def set_fbcon_rotate(val):
+    try:
+        with open("/sys/class/graphics/fbcon/rotate", "w") as f:
+            f.write(str(val))
+    except OSError:
+        pass
+
+
 def on_unfold():
     set_bl(COVER_BL, 4, 0)
+    set_fbcon_rotate(0)
     subprocess.run(["chvt", "1"], check=False)
     set_bl(MAIN_BL, 0, 2047)
     time.sleep(0.3)
@@ -68,6 +77,7 @@ def on_unfold():
 def on_fold():
     set_bl(MAIN_BL, 4, 0)
     subprocess.run(["chvt", "2"], check=False)
+    set_fbcon_rotate(1)
     set_bl(COVER_BL, 0, 255)
 
 

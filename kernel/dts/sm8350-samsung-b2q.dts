@@ -217,6 +217,25 @@
 		regulator-always-on;
 		regulator-boot-on;
 	};
+
+	qca6490_pd: qca6490 {
+		compatible = "qcom,qca6490";
+		#power-domain-cells = <0>;
+
+		vddaonbt-supply = <&pm8350_s11>;
+		vddaonwl-supply = <&pm8350_s11>;
+		vddasd-supply = <&pmr735a_l7>;
+		vddio-supply = <&pm8350_s10>;
+		vddpcie1-supply = <&pm8350_s12>;
+		vddpcie2-supply = <&pm8350c_s1>;
+		vddrfa1-supply = <&pm8350c_s1>;
+		vddrfa2-supply = <&pm8350_s12>;
+		vddrfa3-supply = <&pm8350c_s1>;
+
+		pinctrl-names = "default", "active";
+		pinctrl-0 = <&cnss_wlan_sleep>;
+		pinctrl-1 = <&cnss_wlan_active>;
+	};
 };
 
 &apps_rsc {
@@ -265,11 +284,39 @@
 			regulator-max-microvolt = <1200000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
+
+		pm8350_s10: smps10 {
+			regulator-name = "pm8350_s10";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		pm8350_s11: smps11 {
+			regulator-name = "pm8350_s11";
+			regulator-min-microvolt = <1012000>;
+			regulator-max-microvolt = <1012000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		pm8350_s12: smps12 {
+			regulator-name = "pm8350_s12";
+			regulator-min-microvolt = <1350000>;
+			regulator-max-microvolt = <1360000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 	};
 
 	regulators-1 {
 		compatible = "qcom,pm8350c-rpmh-regulators";
 		qcom,pmic-id = "c";
+
+		pm8350c_s1: smps1 {
+			regulator-name = "pm8350c_s1";
+			regulator-min-microvolt = <1984000>;
+			regulator-max-microvolt = <1984000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 
 		vreg_l1c_1p8: ldo1 {
 			regulator-name = "vreg_l1c_1p8";
@@ -291,6 +338,18 @@
 			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-boot-on;
+		};
+	};
+
+	regulators-2 {
+		compatible = "qcom,pmr735a-rpmh-regulators";
+		qcom,pmic-id = "e";
+
+		pmr735a_l7: ldo7 {
+			regulator-name = "pmr735a_l7";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
 };
@@ -339,6 +398,16 @@
 		avdd-supply = <&tsp_avdd>;
 		touchscreen-size-x = <4096>;
 		touchscreen-size-y = <4096>;
+	};
+};
+
+&i2c7 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	battery@36 {
+		compatible = "maxim,max77849-battery";
+		reg = <0x36>;
 	};
 };
 
@@ -444,11 +513,50 @@
 	/*
 	 * Reserve all TLMM GPIOs except verified b2q bring-up pins
 	 * (17=cover_rst, 20-21=i2c4, 22=main_rst, 23=main_tsp_irq,
-	 *  34=cover_tsp_irq, 72-73=i2c17, 80=hinge_hall, 82=main_te,
-	 *  83=cover_te, 203=ufs_rst)
+	 *  34=cover_tsp_irq, 64=wlan_en, 72-73=i2c17, 80=hinge_hall,
+	 *  82=main_te, 83=cover_te, 94-96=pcie0, 104-105=s2dos05, 203=ufs_rst)
 	 * so pinctrl-sm8350 never touches TrustZone/XPU-locked pins (e.g. eSE SPI 56..59).
 	 */
-	gpio-reserved-ranges = <0 17>, <18 2>, <24 10>, <35 37>, <74 6>, <81 1>, <84 20>, <106 97>;
+	gpio-reserved-ranges = <0 17>, <18 2>, <24 8>, <35 29>, <65 7>, <74 6>, <81 1>, <84 10>, <97 7>, <106 97>;
+
+	cnss_wlan_sleep: cnss-wlan-sleep-state {
+		pins = "gpio64";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cnss_wlan_active: cnss-wlan-active-state {
+		pins = "gpio64";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	pcie0_default_state: pcie0-default-state {
+		perst-pins {
+			pins = "gpio94";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		clkreq-pins {
+			pins = "gpio95";
+			function = "pcie0_clkreqn";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		wake-pins {
+			pins = "gpio96";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
 
 	ts_main_irq: ts-main-irq-state {
 		pins = "gpio23";
@@ -501,6 +609,21 @@
 		drive-strength = <2>;
 		bias-pull-down;
 	};
+};
+
+&pcie0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie0_default_state>;
+	perst-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
+	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&vreg_l5b_0p88>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	power-domains = <&qca6490_pd>;
+	status = "okay";
 };
 
 &ufs_mem_hc {

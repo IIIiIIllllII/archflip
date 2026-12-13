@@ -1,0 +1,393 @@
+diff --git a/drivers/net/wireless/ath/ath11k/Kconfig b/drivers/net/wireless/ath/ath11k/Kconfig
+--- a/drivers/net/wireless/ath/ath11k/Kconfig
++++ b/drivers/net/wireless/ath/ath11k/Kconfig
+@@ -25,4 +25,5 @@
+ 	select QRTR
+ 	select QRTR_MHI
++	select WANT_DEV_COREDUMP
+ 	help
+ 	  This module adds support for PCIE bus
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -2141,4 +2141,9 @@
+ 
+ 	ab->hw_params = *hw_params;
++	if (ab->qca6490_v1) {
++		ab->hw_params.name = "qca6490 v1 (HSP 1.1)";
++		ab->hw_params.num_vdevs = 3;
++		ab->hw_params.supports_regdb = false;
++	}
+ 
+ 	ath11k_info(ab, "%s\n", ab->hw_params.name);
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -848,4 +848,5 @@
+ struct ath11k_base {
+ 	enum ath11k_hw_rev hw_rev;
++	bool qca6490_v1;
+ 	enum ath11k_firmware_mode fw_mode;
+ 	struct platform_device *pdev;
+diff --git a/drivers/net/wireless/ath/ath11k/mhi.c b/drivers/net/wireless/ath/ath11k/mhi.c
+--- a/drivers/net/wireless/ath/ath11k/mhi.c
++++ b/drivers/net/wireless/ath/ath11k/mhi.c
+@@ -5,4 +5,5 @@
+  */
+ 
++#include <linux/devcoredump.h>
+ #include <linux/msi.h>
+ #include <linux/pci.h>
+@@ -322,4 +323,31 @@
+ };
+ 
++static void ath11k_mhi_dump_rddm(struct work_struct *work)
++{
++	struct ath11k_pci *ab_pci = container_of(work, struct ath11k_pci, rddm_work);
++	struct mhi_controller *ctrl = ab_pci->mhi_ctrl;
++	struct image_info *image = ctrl->rddm_image;
++	size_t copied = 0, len;
++	unsigned int i;
++	void *dump;
++
++	if (!image || mhi_download_rddm_image(ctrl, false)) {
++		ath11k_warn(ab_pci->ab, "failed to collect init RDDM\n");
++		return;
++	}
++
++	dump = vmalloc(ctrl->rddm_size);
++	if (!dump)
++		return;
++
++	/* The last MHI buffer holds the vector table. */
++	for (i = 0; i + 1 < image->entries && copied < ctrl->rddm_size; i++) {
++		len = min(image->mhi_buf[i].len, ctrl->rddm_size - copied);
++		memcpy(dump + copied, image->mhi_buf[i].buf, len);
++		copied += len;
++	}
++	dev_coredumpv(ctrl->cntrl_dev, dump, copied, GFP_KERNEL);
++}
++
+ static void ath11k_mhi_op_status_cb(struct mhi_controller *mhi_cntrl,
+ 				    enum mhi_callback cb)
+@@ -336,5 +364,10 @@
+ 	case MHI_CB_EE_RDDM:
+ 		ath11k_warn(ab, "firmware crashed: MHI_CB_EE_RDDM\n");
+-		if (!(test_bit(ATH11K_FLAG_UNREGISTERING, &ab->dev_flags)))
++		if (test_bit(ATH11K_FLAG_UNREGISTERING, &ab->dev_flags))
++			break;
++		if (IS_ENABLED(CONFIG_DEV_COREDUMP) && ab->qca6490_v1 &&
++		    !test_bit(ATH11K_FLAG_REGISTERED, &ab->dev_flags))
++			schedule_work(&ath11k_pci_priv(ab)->rddm_work);
++		else
+ 			queue_work(ab->workqueue_aux, &ab->reset_work);
+ 		break;
+@@ -392,4 +425,5 @@
+ 		return -ENOMEM;
+ 
++	INIT_WORK(&ab_pci->rddm_work, ath11k_mhi_dump_rddm);
+ 	ab_pci->mhi_ctrl = mhi_ctrl;
+ 	mhi_ctrl->cntrl_dev = ab->dev;
+@@ -472,4 +506,5 @@
+ 	struct mhi_controller *mhi_ctrl = ab_pci->mhi_ctrl;
+ 
++	flush_work(&ab_pci->rddm_work);
+ 	mhi_unregister_controller(mhi_ctrl);
+ 	kfree(mhi_ctrl->irq);
+@@ -501,5 +536,7 @@
+ void ath11k_mhi_stop(struct ath11k_pci *ab_pci)
+ {
++	flush_work(&ab_pci->rddm_work);
+ 	mhi_power_down(ab_pci->mhi_ctrl, true);
++	cancel_work_sync(&ab_pci->rddm_work);
+ 	mhi_unprepare_after_power_down(ab_pci->mhi_ctrl);
+ }
+diff --git a/drivers/net/wireless/ath/ath11k/pci.c b/drivers/net/wireless/ath/ath11k/pci.c
+--- a/drivers/net/wireless/ath/ath11k/pci.c
++++ b/drivers/net/wireless/ath/ath11k/pci.c
+@@ -803,8 +803,8 @@
+ 		switch (soc_hw_version_major) {
+ 		case 1:
+-			switch (soc_hw_version_minor) {
+-			case 0x10:
+-				ab->hw_rev = ATH11K_HW_QCA6490_HW10;
+-			}
++			if (soc_hw_version_minor != 0x10)
++				goto unsupported_wcn6855_soc;
++			ab->hw_rev = ATH11K_HW_WCN6855_HW21;
++			ab->qca6490_v1 = true;
+ 			break;
+ 		case 2:
+diff --git a/drivers/net/wireless/ath/ath11k/pci.h b/drivers/net/wireless/ath/ath11k/pci.h
+--- a/drivers/net/wireless/ath/ath11k/pci.h
++++ b/drivers/net/wireless/ath/ath11k/pci.h
+@@ -64,4 +64,5 @@
+ 	char amss_path[100];
+ 	struct mhi_controller *mhi_ctrl;
++	struct work_struct rddm_work;
+ 	const struct ath11k_msi_config *msi_config;
+ 	u32 register_window;
+diff --git a/drivers/net/wireless/ath/ath11k/qmi.c b/drivers/net/wireless/ath/ath11k/qmi.c
+--- a/drivers/net/wireless/ath/ath11k/qmi.c
++++ b/drivers/net/wireless/ath/ath11k/qmi.c
+@@ -1717,6 +1717,8 @@
+ 	req.num_clients_valid = 1;
+ 	req.num_clients = 1;
+-	req.mem_cfg_mode = ab->qmi.target_mem_mode;
+-	req.mem_cfg_mode_valid = 1;
++	if (!ab->qca6490_v1) {
++		req.mem_cfg_mode = ab->qmi.target_mem_mode;
++		req.mem_cfg_mode_valid = 1;
++	}
+ 	req.bdf_support_valid = 1;
+ 	req.bdf_support = 1;
+@@ -1737,5 +1739,5 @@
+ 	req.cal_done = ab->qmi.cal_done;
+ 
+-	if (ab->hw_params.internal_sleep_clock) {
++	if (ab->hw_params.internal_sleep_clock && !ab->qca6490_v1) {
+ 		req.nm_modem_valid = 1;
+ 
+@@ -1754,5 +1756,6 @@
+ 		req.nm_modem |= PLATFORM_CAP_PCIE_GLOBAL_RESET;
+ 
+-	req.nm_modem |= PLATFORM_CAP_PCIE_PME_D3COLD;
++	if (!ab->qca6490_v1)
++		req.nm_modem |= PLATFORM_CAP_PCIE_PME_D3COLD;
+ 
+ 	ath11k_dbg(ab, ATH11K_DBG_QMI, "host cap request\n");
+diff --git a/drivers/net/wireless/ath/ath11k/reg.c b/drivers/net/wireless/ath/ath11k/reg.c
+--- a/drivers/net/wireless/ath/ath11k/reg.c
++++ b/drivers/net/wireless/ath/ath11k/reg.c
+@@ -698,4 +698,7 @@
+ 		flags |= ath11k_map_fw_phy_flags(reg_info->phybitmap);
+ 
++		/* The v1 firmware can report 160 MHz for a 100 MHz rule. */
++		max_bw = min_t(u16, max_bw, reg_rule->end_freq - reg_rule->start_freq);
++
+ 		ath11k_reg_update_rule(tmp_regd->reg_rules + i,
+ 				       reg_rule->start_freq,
+diff --git a/drivers/net/wireless/ath/ath11k/wmi.c b/drivers/net/wireless/ath/ath11k/wmi.c
+--- a/drivers/net/wireless/ath/ath11k/wmi.c
++++ b/drivers/net/wireless/ath/ath11k/wmi.c
+@@ -560,4 +560,114 @@
+ }
+ 
++#define WMI_NUM_UNITS_IS_NUM_PEERS		BIT(1)
++#define WMI_NUM_UNITS_IS_NUM_ACTIVE_PEERS	BIT(2)
++#define WMI_REQ_TO_HOST_FOR_CONT_MEMORY		BIT(3)
++#define WMI_HOST_MEM_CHUNK_MAX_SIZE		(256 * 1024)
++
++static int ath11k_wmi_tlv_mem_req_parse(struct ath11k_base *ab, u16 tag, u16 len,
++					const void *ptr, void *data)
++{
++	struct ath11k_wmi_base *wmi_ab = &ab->wmi_ab;
++	const __le32 *req = ptr;
++
++	if (tag != WMI_TAG_WLAN_HOST_MEM_REQ)
++		return 0;
++
++	if (len < sizeof(struct wmi_host_mem_req))
++		return -EINVAL;
++
++	if (wmi_ab->num_mem_reqs >= WMI_MAX_MEM_REQS) {
++		ath11k_warn(ab, "too many host memory requests\n");
++		return -E2BIG;
++	}
++
++	wmi_ab->mem_reqs[wmi_ab->num_mem_reqs++] = (struct wmi_host_mem_req) {
++		.req_id = le32_to_cpu(req[0]),
++		.unit_size = le32_to_cpu(req[1]),
++		.num_unit_info = le32_to_cpu(req[2]),
++		.num_units = le32_to_cpu(req[3]),
++	};
++
++	return 0;
++}
++
++static void ath11k_wmi_free_host_mem(struct ath11k_base *ab)
++{
++	struct ath11k_wmi_base *wmi_ab = &ab->wmi_ab;
++	u32 i;
++
++	for (i = 0; i < wmi_ab->num_mem_chunks; i++)
++		dma_free_coherent(ab->dev, wmi_ab->mem_chunks[i].len,
++				  wmi_ab->mem_chunks[i].vaddr,
++				  wmi_ab->mem_chunks[i].paddr);
++	wmi_ab->num_mem_chunks = 0;
++}
++
++/*
++ * Firmware that wants host memory lists it in WMI_SERVICE_READY; the
++ * allocations go back in WMI_INIT. As the vendor driver does: units tied
++ * to peers are num_peers + 1, and chunks are at most 256 KiB unless the
++ * firmware needs them contiguous.
++ */
++static int ath11k_wmi_alloc_host_mem(struct ath11k_base *ab,
++				     const struct target_resource_config *config)
++{
++	struct ath11k_wmi_base *wmi_ab = &ab->wmi_ab;
++	u32 i;
++
++	ath11k_wmi_free_host_mem(ab);
++	if (wmi_ab->num_mem_reqs < 0)
++		return wmi_ab->num_mem_reqs;
++
++	for (i = 0; i < wmi_ab->num_mem_reqs; i++) {
++		const struct wmi_host_mem_req *req = &wmi_ab->mem_reqs[i];
++		u32 unit_len = round_up(req->unit_size, 4);
++		u32 units = req->num_units;
++		u32 max_units;
++
++		if (req->num_unit_info & (WMI_NUM_UNITS_IS_NUM_PEERS |
++					  WMI_NUM_UNITS_IS_NUM_ACTIVE_PEERS))
++			units = config->num_peers + 1;
++
++		if (unit_len < req->unit_size)
++			return -EOVERFLOW;
++		if (!units || !unit_len)
++			continue;
++
++		max_units = units;
++		if (!(req->num_unit_info & WMI_REQ_TO_HOST_FOR_CONT_MEMORY))
++			max_units = max_t(u32, 1, WMI_HOST_MEM_CHUNK_MAX_SIZE / unit_len);
++
++		while (units) {
++			struct wmi_host_mem_chunk *chunk;
++			u32 n = min(units, max_units);
++			u32 size;
++
++			if (check_mul_overflow(n, unit_len, &size))
++				return -EOVERFLOW;
++
++			if (wmi_ab->num_mem_chunks == WMI_MAX_MEM_REQS) {
++				ath11k_warn(ab, "out of host memory chunks\n");
++				return -ENOMEM;
++			}
++
++			chunk = &wmi_ab->mem_chunks[wmi_ab->num_mem_chunks];
++			chunk->vaddr = dma_alloc_coherent(ab->dev, size,
++							  &chunk->paddr, GFP_KERNEL);
++			if (!chunk->vaddr) {
++				ath11k_warn(ab, "failed to allocate %u bytes of host memory for req %u\n",
++					    size, req->req_id);
++				return -ENOMEM;
++			}
++			chunk->len = size;
++			chunk->req_id = req->req_id;
++			wmi_ab->num_mem_chunks++;
++			units -= n;
++		}
++	}
++
++	return 0;
++}
++
+ static int ath11k_wmi_tlv_svc_rdy_parse(struct ath11k_base *ab, u16 tag, u16 len,
+ 					const void *ptr, void *data)
+@@ -587,4 +697,7 @@
+ 		}
+ 		break;
++	case WMI_TAG_ARRAY_STRUCT:
++		return ath11k_wmi_tlv_iter(ab, ptr, len,
++					   ath11k_wmi_tlv_mem_req_parse, NULL);
+ 	default:
+ 		break;
+@@ -598,4 +711,6 @@
+ 	struct wmi_tlv_svc_ready_parse svc_ready = { };
+ 	int ret;
++
++	ab->wmi_ab.num_mem_reqs = 0;
+ 
+ 	ret = ath11k_wmi_tlv_iter(ab, skb->data, skb->len,
+@@ -603,4 +718,5 @@
+ 				  &svc_ready);
+ 	if (ret) {
++		ab->wmi_ab.num_mem_reqs = ret;
+ 		ath11k_warn(ab, "failed to parse tlv %d\n", ret);
+ 		return ret;
+@@ -4100,5 +4216,5 @@
+ 
+ 	len = sizeof(*cmd) + TLV_HDR_SIZE + sizeof(*cfg) + hw_mode_len +
+-	      (param->num_mem_chunks ? (sizeof(*host_mem_chunks) * WMI_MAX_MEM_REQS) : 0);
++	      sizeof(*host_mem_chunks) * param->num_mem_chunks;
+ 
+ 	skb = ath11k_wmi_alloc_skb(wmi->wmi_ab, len);
+@@ -4121,5 +4237,5 @@
+ 	ptr += sizeof(*cfg);
+ 	host_mem_chunks = ptr + TLV_HDR_SIZE;
+-	len = sizeof(struct wlan_host_mem_chunk);
++	len = sizeof(*host_mem_chunks) - TLV_HDR_SIZE;
+ 
+ 	for (idx = 0; idx < param->num_mem_chunks; ++idx) {
+@@ -4142,5 +4258,4 @@
+ 	len = sizeof(struct wlan_host_mem_chunk) * param->num_mem_chunks;
+ 
+-	/* num_mem_chunks is zero */
+ 	tlv = ptr;
+ 	tlv->header = FIELD_PREP(WMI_TLV_TAG, WMI_TAG_ARRAY_STRUCT) |
+@@ -4294,5 +4409,6 @@
+ 	struct ath11k_wmi_base *wmi_ab = &ab->wmi_ab;
+ 	struct wmi_init_cmd_param init_param;
+-	struct target_resource_config  config;
++	struct target_resource_config config;
++	int ret;
+ 
+ 	memset(&init_param, 0, sizeof(init_param));
+@@ -4304,4 +4420,22 @@
+ 		     ab->wmi_ab.svc_map))
+ 		config.is_reg_cc_ext_event_supported = 1;
++
++	if (ab->qca6490_v1) {
++		/* Leave room in firmware RAM for the WCN6855 peer and TID tables. */
++		config.num_vdevs = ab->hw_params.num_vdevs;
++		config.flag1 |= WMI_RSRC_CFG_FLAG1_IPA_DISABLE;
++		config.num_wow_filters = 0;
++		config.num_keep_alive_pattern = 0;
++		config.gtk_offload_max_vdev = 3;
++		config.beacon_tx_offload_max_vdev = 3;
++		config.num_offload_peers = 2;
++		config.num_offload_reorder_buffs = 2;
++		config.num_tdls_conn_table_entries = 2;
++		config.num_multicast_filter_entries = 8;
++	}
++
++	ret = ath11k_wmi_alloc_host_mem(ab, &config);
++	if (ret)
++		return ret;
+ 
+ 	memcpy(&wmi_ab->wlan_resource_config, &config, sizeof(config));
+@@ -9044,4 +9178,5 @@
+ 
+ 	ath11k_wmi_free_dbring_caps(ab);
++	ath11k_wmi_free_host_mem(ab);
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/wmi.h b/drivers/net/wireless/ath/ath11k/wmi.h
+--- a/drivers/net/wireless/ath/ath11k/wmi.h
++++ b/drivers/net/wireless/ath/ath11k/wmi.h
+@@ -2271,4 +2271,11 @@
+ } __packed;
+ 
++struct wmi_host_mem_req {
++	u32 req_id;
++	u32 unit_size;
++	u32 num_unit_info;
++	u32 num_units;
++};
++
+ struct wmi_host_mem_chunk {
+ 	void *vaddr;
+@@ -2329,4 +2336,5 @@
+ 
+ #define WMI_RSRC_CFG_FLAG1_BSS_CHANNEL_INFO_64 BIT(5)
++#define WMI_RSRC_CFG_FLAG1_IPA_DISABLE BIT(30)
+ #define WMI_RSRC_CFG_FLAG2_CALC_NEXT_DTIM_COUNT_SET BIT(9)
+ #define WMI_RSRC_CFG_FLAG1_ACK_RSSI BIT(18)
+@@ -5759,4 +5767,6 @@
+ 	u32 rx_decap_mode;
+ 	struct wmi_host_mem_chunk mem_chunks[WMI_MAX_MEM_REQS];
++	int num_mem_reqs;
++	struct wmi_host_mem_req mem_reqs[WMI_MAX_MEM_REQS];
+ 
+ 	enum wmi_host_hw_mode_config_type preferred_hw_mode;

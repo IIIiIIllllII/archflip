@@ -585,6 +585,20 @@ index b321c3009..6e1df4588 100644
  };
  
  static struct qcom_icc_node srvc_even_gemnoc = {
+diff --git a/drivers/mfd/qcom-qca6xxx.c b/drivers/mfd/qcom-qca6xxx.c
+index 409786063..05d0d37a0 100644
+--- a/drivers/mfd/qcom-qca6xxx.c
++++ b/drivers/mfd/qcom-qca6xxx.c
+@@ -157,7 +157,8 @@ static int qca6xxx_probe(struct platform_device *pdev)
+ 		return ret;
+ 	}
+ 
+-	data->num_gpios = gpiod_count(data->dev, "rf");
++	ret = gpiod_count(data->dev, "rf");
++	data->num_gpios = ret > 0 ? ret : 0;
+ 	if (data->num_gpios > 0) {
+ 		data->rf_en = devm_kmalloc_array(data->dev,
+ 				data->num_gpios,
 diff --git a/drivers/net/wireless/ath/ath11k/Kconfig b/drivers/net/wireless/ath/ath11k/Kconfig
 index ad5cc6cac..a219caf3e 100644
 --- a/drivers/net/wireless/ath/ath11k/Kconfig

@@ -6,22 +6,23 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MOD_DIR="$(cd "$SCRIPT_DIR/../../kernel/modules" && pwd)"
 FW_DIR="/usr/lib/firmware/qcom/sm8350/samsung/b2q"
 
-# Copy read-only Samsung-signed ADSP firmware from modem partition if missing
+# Copy read-only Samsung-signed ADSP firmware from apnhlos/modem partition if missing
 if [ ! -f "$FW_DIR/adsp.mdt" ]; then
-	MODEM_DEV=""
-	for u in /sys/class/block/*/uevent; do
-		if grep -q '^PARTNAME=modem$' "$u" 2>/dev/null; then
-			MODEM_DEV="/dev/$(basename "$(dirname "$u")")"
-			break
-		fi
-	done
-	if [ -n "$MODEM_DEV" ]; then
-		mkdir -p /mnt/fw "$FW_DIR"
-		if mount -o ro "$MODEM_DEV" /mnt/fw 2>/dev/null; then
+	mkdir -p /mnt/fw "$FW_DIR"
+	for pname in apnhlos modem; do
+		DEV=""
+		for u in /sys/class/block/*/uevent; do
+			if grep -q "^PARTNAME=$pname$" "$u" 2>/dev/null; then
+				DEV="/dev/$(basename "$(dirname "$u")")"
+				break
+			fi
+		done
+		if [ -n "$DEV" ] && mount -o ro "$DEV" /mnt/fw 2>/dev/null; then
 			cp /mnt/fw/image/adsp.* "$FW_DIR/" 2>/dev/null || true
 			umount /mnt/fw
+			[ -f "$FW_DIR/adsp.mdt" ] && break
 		fi
-	fi
+	done
 fi
 
 for m in \
@@ -43,6 +44,7 @@ for m in \
 	q6routing \
 	q6asm \
 	q6asm-dai \
+	soundwire-bus \
 	snd-soc-qcom-common \
 	snd-soc-qcom-sdw \
 	snd-soc-sm8250; do

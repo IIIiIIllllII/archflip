@@ -1,0 +1,586 @@
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index 7b071a004..29538f3ad 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -2288,6 +2288,18 @@ config DMI
+ 	  However, even with this option, the resultant kernel should
+ 	  continue to boot on existing non-UEFI platforms.
+ 
++config ARM64_ARCHFLIP_BUILTIN_DTB
++	bool "archflip bring-up: boot with a built-in mainline DTB"
++	help
++	  On Android header_version 3 devices (such as Samsung SM8350 b2q),
++	  ABL passes the stock downstream DTB from vendor_boot. Enable this
++	  to switch to a built-in mainline DTB in setup_machine_fdt(),
++	  carrying over /chosen and /memory from ABL's FDT.
++
++config ARM64_ARCHFLIP_BUILTIN_DTB_PATH
++	string "Path to built-in DTB"
++	depends on ARM64_ARCHFLIP_BUILTIN_DTB
++
+ endmenu # "Boot options"
+ 
+ menu "Power management options"
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index eb17c197e..79de10903 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -233,3 +233,5 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8450-sony-xperia-nagara-pdx223.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8450-sony-xperia-nagara-pdx224.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= sm8550-qrd.dtb
++
++dtb-$(CONFIG_ARCH_QCOM)	+= sm8350-samsung-b2q.dtb
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index d95b3d6b4..40afd3ddc 100644
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -89,3 +89,4 @@ endif
+ 
+ # for cleaning
+ subdir- += vdso vdso32
++obj-$(CONFIG_ARM64_ARCHFLIP_BUILTIN_DTB) += archflip-builtin-dtb.o
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+index 417a8a86b..f821bac56 100644
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -27,6 +27,7 @@
+ #include <linux/proc_fs.h>
+ #include <linux/memblock.h>
+ #include <linux/of_fdt.h>
++#include <linux/libfdt.h>
+ #include <linux/efi.h>
+ #include <linux/psci.h>
+ #include <linux/sched/task.h>
+@@ -181,15 +182,72 @@ asmlinkage void __init early_fdt_map(u64 dt_phys)
+ 	early_fdt_ptr = fixmap_remap_fdt(dt_phys, &fdt_size, PAGE_KERNEL);
+ }
+ 
++#ifdef CONFIG_ARM64_ARCHFLIP_BUILTIN_DTB
++extern const u8 __archflip_dtb_start[];
++static u8 archflip_fdt[SZ_1M] __aligned(SZ_4K);
++
++static const char * const archflip_chosen_props[] = {
++	"linux,initrd-start", "linux,initrd-end", "kaslr-seed", "rng-seed",
++};
++
++static void * __init archflip_builtin_fdt(const void *boot)
++{
++	int bc, oc, bm, om, len, i;
++	const void *p;
++
++	if (fdt_open_into(__archflip_dtb_start, archflip_fdt, sizeof(archflip_fdt)))
++		return NULL;
++
++	bc = fdt_path_offset(boot, "/chosen");
++	oc = fdt_path_offset(archflip_fdt, "/chosen");
++	if (oc < 0)
++		oc = fdt_add_subnode(archflip_fdt, 0, "chosen");
++	if (bc >= 0 && oc >= 0) {
++		for (i = 0; i < ARRAY_SIZE(archflip_chosen_props); i++) {
++			p = fdt_getprop(boot, bc, archflip_chosen_props[i], &len);
++			if (p)
++				fdt_setprop(archflip_fdt, oc, archflip_chosen_props[i], p, len);
++		}
++	}
++
++	bm = fdt_path_offset(boot, "/memory");
++	if (bm < 0)
++		bm = fdt_path_offset(boot, "/memory@80000000");
++	om = fdt_path_offset(archflip_fdt, "/memory@80000000");
++	if (om < 0)
++		om = fdt_path_offset(archflip_fdt, "/memory");
++	if (bm >= 0 && om >= 0) {
++		p = fdt_getprop(boot, bm, "reg", &len);
++		if (p)
++			fdt_setprop(archflip_fdt, om, "reg", p, len);
++	}
++
++	return archflip_fdt;
++}
++#endif
++
+ static void __init setup_machine_fdt(phys_addr_t dt_phys)
+ {
+ 	int size;
+ 	void *dt_virt = fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL);
+ 	const char *name;
++	bool builtin = false;
+ 
+ 	if (dt_virt)
+ 		memblock_reserve(dt_phys, size);
+ 
++#ifdef CONFIG_ARM64_ARCHFLIP_BUILTIN_DTB
++	if (dt_virt) {
++		void *b = archflip_builtin_fdt(dt_virt);
++
++		if (b) {
++			dt_virt = b;
++			dt_phys = __pa_symbol(b);
++			builtin = true;
++		}
++	}
++#endif
++
+ 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
+ 		pr_crit("\n"
+ 			"Error: invalid device tree blob at physical address %pa (virtual address 0x%px)\n"
+@@ -207,7 +265,8 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
+ 	}
+ 
+ 	/* Early fixups are done, map the FDT as read-only now */
+-	fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL_RO);
++	if (!builtin)
++		fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL_RO);
+ 
+ 	name = of_flat_dt_get_machine_name();
+ 	if (!name)
+diff --git a/certs/extract-cert.c b/certs/extract-cert.c
+index 70e9ec89d..8f00f90c9 100644
+--- a/certs/extract-cert.c
++++ b/certs/extract-cert.c
+@@ -21,7 +21,9 @@
+ #include <openssl/bio.h>
+ #include <openssl/pem.h>
+ #include <openssl/err.h>
++#ifndef OPENSSL_NO_ENGINE
+ #include <openssl/engine.h>
++#endif
+ 
+ /*
+  * OpenSSL 3.0 deprecates the OpenSSL's ENGINE API.
+@@ -122,6 +124,7 @@ int main(int argc, char **argv)
+ 		fclose(f);
+ 		exit(0);
+ 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
++#ifndef OPENSSL_NO_ENGINE
+ 		ENGINE *e;
+ 		struct {
+ 			const char *cert_id;
+@@ -144,6 +147,9 @@ int main(int argc, char **argv)
+ 		ENGINE_ctrl_cmd(e, "LOAD_CERT_CTRL", 0, &parms, NULL, 1);
+ 		ERR(!parms.cert, "Get X.509 from PKCS#11");
+ 		write_cert(parms.cert);
++#else
++		ERR(1, "PKCS#11 ENGINE support disabled in OpenSSL");
++#endif
+ 	} else {
+ 		BIO *b;
+ 		X509 *x509;
+diff --git a/drivers/clk/qcom/gcc-sm8350.c b/drivers/clk/qcom/gcc-sm8350.c
+index 1385a98eb..9d3fcc771 100644
+--- a/drivers/clk/qcom/gcc-sm8350.c
++++ b/drivers/clk/qcom/gcc-sm8350.c
+@@ -3421,7 +3421,7 @@ static struct gdsc pcie_0_gdsc = {
+ 	.pd = {
+ 		.name = "pcie_0_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_OFF_ON,
++	.pwrsts = PWRSTS_RET_ON,
+ };
+ 
+ static struct gdsc pcie_1_gdsc = {
+@@ -3429,7 +3429,7 @@ static struct gdsc pcie_1_gdsc = {
+ 	.pd = {
+ 		.name = "pcie_1_gdsc",
+ 	},
+-	.pwrsts = PWRSTS_OFF_ON,
++	.pwrsts = PWRSTS_RET_ON,
+ };
+ 
+ static struct gdsc ufs_card_gdsc = {
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index 1c93864e0..62e2c1b75 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -1681,10 +1681,18 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
+ 
+ 		tre->dword[3] = u32_encode_bits(TRE_TYPE_GO, TRE_FLAGS_TYPE);
+ 
+-		if (i2c->multi_msg)
++		/*
++		 * A read's GO TRE is the last TRE on the TX ring for that
++		 * message, so ask for an EOB event on it: without one nothing
++		 * reclaims the TX ring or completes the TX descriptor, and a
++		 * device that only reads (touchscreens) fills the ring.
++		 */
++		if (i2c->multi_msg) {
++			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
+ 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_LINK);
+-		else
++		} else {
+ 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
++		}
+ 	}
+ 
+ 	if (i2c->op == I2C_READ || i2c->multi_msg == false) {
+diff --git a/drivers/gpu/drm/drm_fb_helper.c b/drivers/gpu/drm/drm_fb_helper.c
+index d612133e2..945efb6de 100644
+--- a/drivers/gpu/drm/drm_fb_helper.c
++++ b/drivers/gpu/drm/drm_fb_helper.c
+@@ -1605,9 +1605,9 @@ static int __drm_fb_helper_find_sizes(struct drm_fb_helper *fb_helper,
+ 		}
+ 
+ 		if (lasth)
+-			sizes->fb_width  = min_t(u32, desired_mode->hdisplay + x, sizes->fb_width);
++			sizes->fb_width  = sizes->surface_width;
+ 		if (lastv)
+-			sizes->fb_height = min_t(u32, desired_mode->vdisplay + y, sizes->fb_height);
++			sizes->fb_height = sizes->surface_height;
+ 	}
+ 
+ 	if (crtc_count == 0 || sizes->fb_width == -1 || sizes->fb_height == -1) {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 1cf7ff6ca..f09de0b33 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -33,6 +33,10 @@
+ #include "dpu_core_irq.h"
+ #include "disp/msm_disp_snapshot.h"
+ 
++bool dpu_cmd_autorefresh = false;
++module_param(dpu_cmd_autorefresh, bool, 0600);
++MODULE_PARM_DESC(dpu_cmd_autorefresh, "Keep command mode panels refreshed on every TE (HACK)");
++
+ #define DPU_DEBUG_ENC(e, fmt, ...) DRM_DEBUG_ATOMIC("enc%d " fmt,\
+ 		(e) ? (e)->base.base.id : -1, ##__VA_ARGS__)
+ 
+@@ -714,6 +718,10 @@ static void _dpu_encoder_update_vsync_source(struct dpu_encoder_virt *dpu_enc,
+ 
+ 		if (disp_info->is_te_using_watchdog_timer)
+ 			vsync_cfg.vsync_source = DPU_VSYNC_SOURCE_WD_TIMER_0;
++		else if (dpu_enc->num_phys_encs > 0 &&
++			 dpu_enc->phys_encs[0]->hw_intf &&
++			 dpu_enc->phys_encs[0]->hw_intf->idx == INTF_2)
++			vsync_cfg.vsync_source = DPU_VSYNC1_SOURCE_GPIO;
+ 		else
+ 			vsync_cfg.vsync_source = DPU_VSYNC0_SOURCE_GPIO;
+ 
+@@ -866,6 +874,10 @@ static int dpu_encoder_resource_control(struct drm_encoder *drm_enc,
+ 			return -EINVAL;
+ 		}
+ 
++		/* autorefresh needs the DPU clocked between commits */
++		if (dpu_enc->disp_info.is_cmd_mode && dpu_cmd_autorefresh)
++			return 0;
++
+ 		/*
+ 		 * schedule off work item only when there are no
+ 		 * frames pending
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+index 4c05fd5e9..81217b79f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+@@ -19,6 +19,8 @@
+ 
+ #define IDLE_TIMEOUT	(66 - 16/2)
+ 
++extern bool dpu_cmd_autorefresh;
++
+ /**
+  * struct msm_display_info - defines display properties
+  * @intf_type:          INTF_ type
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+index be185fe69..2174b01e1 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+@@ -43,6 +43,13 @@ static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
+ 	return (phys_enc->split_role != ENC_ROLE_SLAVE);
+ }
+ 
++static bool dpu_encoder_phys_cmd_autorefresh_on(struct dpu_encoder_phys *phys_enc)
++{
++	return dpu_cmd_autorefresh && phys_enc->has_intf_te &&
++	       phys_enc->hw_intf->ops.get_autorefresh &&
++	       phys_enc->hw_intf->ops.get_autorefresh(phys_enc->hw_intf, NULL);
++}
++
+ static void _dpu_encoder_phys_cmd_update_intf_cfg(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
+@@ -94,6 +101,12 @@ static void dpu_encoder_phys_cmd_pp_tx_done_irq(void *arg)
+ 
+ 	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	new_cnt = atomic_add_unless(&phys_enc->pending_kickoff_cnt, -1, 0);
++
++	if (dpu_cmd_autorefresh && phys_enc->has_intf_te &&
++	    !atomic_read(&phys_enc->pending_kickoff_cnt) &&
++	    dpu_encoder_phys_cmd_is_master(phys_enc) &&
++	    phys_enc->hw_intf->ops.setup_autorefresh)
++		phys_enc->hw_intf->ops.setup_autorefresh(phys_enc->hw_intf, 1, true);
+ 	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 
+ 	trace_dpu_enc_phys_cmd_pp_tx_done(DRMID(phys_enc->parent),
+@@ -530,6 +543,11 @@ static void dpu_encoder_phys_cmd_disable(struct dpu_encoder_phys *phys_enc)
+ 			      phys_enc->hw_intf->idx - INTF_0,
+ 			      phys_enc->enable_state);
+ 
++		if (phys_enc->hw_intf->ops.disable_autorefresh)
++			phys_enc->hw_intf->ops.disable_autorefresh(phys_enc->hw_intf,
++					DRMID(phys_enc->parent),
++					phys_enc->cached_mode.vdisplay);
++
+ 		if (phys_enc->hw_intf->ops.disable_tearcheck)
+ 			phys_enc->hw_intf->ops.disable_tearcheck(phys_enc->hw_intf);
+ 	} else {
+@@ -594,7 +612,8 @@ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
+ 			  phys_enc->hw_pp->idx - PINGPONG_0);
+ 	}
+ 
+-	dpu_encoder_phys_cmd_enable_te(phys_enc);
++	if (!dpu_encoder_phys_cmd_autorefresh_on(phys_enc))
++		dpu_encoder_phys_cmd_enable_te(phys_enc);
+ 
+ 	DPU_DEBUG_CMDENC(cmd_enc, "pp:%d pending_cnt %d\n",
+ 			phys_enc->hw_pp->idx - PINGPONG_0,
+@@ -675,6 +694,9 @@ static int dpu_encoder_phys_cmd_wait_for_commit_done(
+ 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
+ 		return 0;
+ 
++	if (dpu_encoder_phys_cmd_autorefresh_on(phys_enc))
++		return 0;
++
+ 	if (phys_enc->hw_ctl->ops.is_started(phys_enc->hw_ctl))
+ 		return dpu_encoder_phys_cmd_wait_for_tx_complete(phys_enc);
+ 
+@@ -721,6 +743,10 @@ static void dpu_encoder_phys_cmd_handle_post_kickoff(
+ static void dpu_encoder_phys_cmd_trigger_start(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
++	/* we don't issue CTL_START when using autorefresh */
++	if (dpu_encoder_phys_cmd_autorefresh_on(phys_enc))
++		return;
++
+ 	dpu_encoder_helper_trigger_start(phys_enc);
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+index e8b8908d3..e701c934c 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -570,6 +570,8 @@ struct dpu_hw_intf *dpu_hw_intf_init(const struct dpu_intf_cfg *cfg,
+ 		c->ops.connect_external_te = dpu_hw_intf_connect_external_te;
+ 		c->ops.vsync_sel = dpu_hw_intf_vsync_sel;
+ 		c->ops.disable_autorefresh = dpu_hw_intf_disable_autorefresh;
++		c->ops.setup_autorefresh = dpu_hw_intf_setup_autorefresh_config;
++		c->ops.get_autorefresh = dpu_hw_intf_get_autorefresh_config;
+ 	}
+ 
+ 	/* Technically, INTF_CONFIG2 is present for DPU 5.0+, but
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+index c539025c4..fc2304611 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -112,6 +112,8 @@ struct dpu_hw_intf_ops {
+ 	 * Disable autorefresh if enabled
+ 	 */
+ 	void (*disable_autorefresh)(struct dpu_hw_intf *intf, uint32_t encoder_id, u16 vdisplay);
++	void (*setup_autorefresh)(struct dpu_hw_intf *intf, u32 frame_count, bool enable);
++	bool (*get_autorefresh)(struct dpu_hw_intf *intf, u32 *frame_count);
+ 
+ 	void (*program_intf_cmd_cfg)(struct dpu_hw_intf *intf,
+ 				     struct dpu_hw_intf_cmd_mode_cfg *cmd_mode_cfg);
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+index 05621e5e7..f2cbc916f 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+@@ -765,6 +765,7 @@ int msm_dsi_phy_enable(struct msm_dsi_phy *phy,
+ 		DRM_DEV_ERROR(dev, "%s: phy enable failed, %d\n", __func__, ret);
+ 		goto phy_en_fail;
+ 	}
++	phy->enabled = true;
+ 
+ 	memcpy(shared_timings, &phy->timing.shared_timings,
+ 	       sizeof(*shared_timings));
+@@ -787,6 +788,7 @@ int msm_dsi_phy_enable(struct msm_dsi_phy *phy,
+ 	return 0;
+ 
+ pll_restor_fail:
++	phy->enabled = false;
+ 	if (phy->cfg->ops.disable)
+ 		phy->cfg->ops.disable(phy);
+ phy_en_fail:
+@@ -802,6 +804,7 @@ void msm_dsi_phy_disable(struct msm_dsi_phy *phy)
+ 	if (!phy || !phy->cfg->ops.disable)
+ 		return;
+ 
++	phy->enabled = false;
+ 	phy->cfg->ops.disable(phy);
+ 
+ 	regulator_bulk_disable(phy->cfg->num_regulators, phy->supplies);
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
+index 8b640d174..0c48d8a62 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.h
+@@ -117,6 +117,7 @@ struct msm_dsi_phy {
+ 
+ 	struct clk_hw *vco_hw;
+ 	bool pll_on;
++	bool enabled;
+ 
+ 	struct clk_hw_onecell_data *provided_clocks;
+ 
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+index 89a6344bc..787a6e767 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -400,6 +400,9 @@ static int dsi_pll_7nm_vco_prepare(struct clk_hw *hw)
+ 	struct dsi_pll_7nm *pll_7nm = to_pll_7nm(hw);
+ 	int rc;
+ 
++	if (!pll_7nm->phy->enabled)
++		return 0;
++
+ 	dsi_pll_enable_pll_bias(pll_7nm);
+ 	if (pll_7nm->slave)
+ 		dsi_pll_enable_pll_bias(pll_7nm->slave);
+@@ -449,6 +452,9 @@ static void dsi_pll_7nm_vco_unprepare(struct clk_hw *hw)
+ {
+ 	struct dsi_pll_7nm *pll_7nm = to_pll_7nm(hw);
+ 
++	if (!pll_7nm->phy->enabled && !pll_7nm->phy->pll_on)
++		return;
++
+ 	/*
+ 	 * To avoid any stray glitches while abruptly powering down the PLL
+ 	 * make sure to gate the clock using the clock enable bit before
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 07e51b16f..b1a25f724 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -873,3 +873,22 @@ config DRM_PANEL_XINPENG_XPP055C272
+ 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
+ endmenu
++
++config DRM_PANEL_SAMSUNG_S6E3HAD_AMF670ZA01
++	tristate "Samsung S6E3HAD AMF670ZA01 1080x2640 DSI panel"
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	select DRM_DISPLAY_DSC_HELPER
++	help
++	  Say Y here to enable support for the Samsung S6E3HAD AMF670ZA01
++	  main foldable AMOLED panel used on Samsung Galaxy Z Flip3 (b2q).
++
++config DRM_PANEL_SAMSUNG_S6E36W3_AMB190ZB01
++	tristate "Samsung S6E36W3 AMB190ZB01 260x512 cover DSI panel"
++	depends on OF
++	depends on DRM_MIPI_DSI
++	depends on BACKLIGHT_CLASS_DEVICE
++	help
++	  Say Y here to enable support for the Samsung S6E36W3 AMB190ZB01
++	  cover AMOLED panel used on Samsung Galaxy Z Flip3 (b2q).
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index c3e206014..de75f1368 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -89,3 +89,5 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3HAD_AMF670ZA01) += panel-samsung-s6e3had-amf670za01.o
++obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E36W3_AMB190ZB01) += panel-samsung-s6e36w3-amb190zb01.o
+diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
+index 6d829ed2f..64c7fe089 100644
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -496,6 +496,20 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
+ 	complete(&gi2c->done);
+ }
+ 
++/*
++ * TX side of a read (config + GO TREs): its EOB event only frees the TX ring,
++ * the transfer is done when the RX data has landed (i2c_gpi_cb_result()).
++ */
++static void i2c_gpi_tx_rd_cb_result(void *cb, const struct dmaengine_result *result)
++{
++	struct geni_i2c_dev *gi2c = cb;
++
++	if (result->result != DMA_TRANS_NOERROR) {
++		dev_err(gi2c->se.dev, "DMA txn failed:%d\n", result->result);
++		gi2c->err = -EIO;
++	}
++}
++
+ static void geni_i2c_gpi_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+ 			       void *tx_buf, dma_addr_t tx_addr,
+ 			       void *rx_buf, dma_addr_t rx_addr)
+@@ -567,7 +581,10 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
+ 		goto err_config;
+ 	}
+ 
+-	desc->callback_result = i2c_gpi_cb_result;
++	if (op == I2C_WRITE && msg->flags & I2C_M_RD)
++		desc->callback_result = i2c_gpi_tx_rd_cb_result;
++	else
++		desc->callback_result = i2c_gpi_cb_result;
+ 	desc->callback_param = gi2c;
+ 
+ 	dmaengine_submit(desc);
+diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
+index e3e232454..d713b4ad3 100644
+--- a/drivers/input/touchscreen/Kconfig
++++ b/drivers/input/touchscreen/Kconfig
+@@ -1399,4 +1399,11 @@ config TOUCHSCREEN_HIMAX_HX83112B
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called himax_hx83112b.
+ 
++config TOUCHSCREEN_STM_FTS9CU80F
++	tristate "STMicroelectronics FTS9CU80F touchscreen driver"
++	depends on I2C
++	help
++	  Say Y here to enable support for STMicroelectronics FTS9CU80F
++	  touchscreen controller (Samsung Galaxy Z Flip3 main panel).
++
+ endif
+diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
+index 62bd24f3a..b696672be 100644
+--- a/drivers/input/touchscreen/Makefile
++++ b/drivers/input/touchscreen/Makefile
+@@ -82,6 +82,7 @@ obj-$(CONFIG_TOUCHSCREEN_SILEAD)	+= silead.o
+ obj-$(CONFIG_TOUCHSCREEN_SIS_I2C)	+= sis_i2c.o
+ obj-$(CONFIG_TOUCHSCREEN_ST1232)	+= st1232.o
+ obj-$(CONFIG_TOUCHSCREEN_STMFTS)	+= stmfts.o
++obj-$(CONFIG_TOUCHSCREEN_STM_FTS9CU80F)	+= stm-fts9cu80f.o
+ obj-$(CONFIG_TOUCHSCREEN_STMPE)		+= stmpe-ts.o
+ obj-$(CONFIG_TOUCHSCREEN_SUN4I)		+= sun4i-ts.o
+ obj-$(CONFIG_TOUCHSCREEN_SUR40)		+= sur40.o
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index f3ec24691..fdacb3372 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1673,4 +1673,11 @@ config REGULATOR_QCOM_LABIBB
+ 	  boost regulator and IBB can be used as a negative boost regulator
+ 	  for LCD display panel.
+ 
++config REGULATOR_S2DOS05
++	tristate "Samsung S2DOS05 display/touch PMIC regulator"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  Say Y here to enable support for Samsung S2DOS05 PMIC regulators.
++
+ endif
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+index b2b059b5e..37922a4b1 100644
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -195,6 +195,7 @@ obj-$(CONFIG_REGULATOR_WM831X) += wm831x-isink.o
+ obj-$(CONFIG_REGULATOR_WM831X) += wm831x-ldo.o
+ obj-$(CONFIG_REGULATOR_WM8350) += wm8350-regulator.o
+ obj-$(CONFIG_REGULATOR_WM8400) += wm8400-regulator.o
++obj-$(CONFIG_REGULATOR_S2DOS05) += s2dos05-regulator.o
+ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
+ 
+ ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
+diff --git a/drivers/soc/qcom/Makefile b/drivers/soc/qcom/Makefile
+index bbca2e1e5..32bad2275 100644
+--- a/drivers/soc/qcom/Makefile
++++ b/drivers/soc/qcom/Makefile
+@@ -32,3 +32,5 @@ obj-$(CONFIG_QCOM_KRYO_L2_ACCESSORS) +=	kryo-l2-accessors.o
+ obj-$(CONFIG_QCOM_ICC_BWMON)	+= icc-bwmon.o
+ qcom_ice-objs			+= ice.o
+ obj-$(CONFIG_QCOM_INLINE_CRYPTO_ENGINE)	+= qcom_ice.o
++
++obj-$(CONFIG_ARCH_QCOM) += archflip-bringup.o

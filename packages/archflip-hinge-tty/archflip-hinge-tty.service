@@ -1,0 +1,13 @@
+[Unit]
+Description=Switch physical console and panels on hinge events
+After=systemd-modules-load.service systemd-udev-settle.service
+Wants=systemd-modules-load.service
+
+[Service]
+EnvironmentFile=-/etc/archflip/hinge.conf
+ExecStart=/usr/bin/archflip-hinge-tty $HINGE_OPTIONS
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,45 @@
+# archflip (samsung-b2q / SM8350) Kconfig fragment
+# Layered on top of postmarketOS config-postmarketos-qcom-sm8350.aarch64
+
+# Dual AMOLED panels + MSM DRM as modules during Phase 2 interactive bring-up
+CONFIG_DRM_MSM=m
+CONFIG_DRM_PANEL_SAMSUNG_S6E3HAD_AMF670ZA01=m
+CONFIG_DRM_PANEL_SAMSUNG_S6E36W3_AMB190ZB01=m
+# CONFIG_DRM_PANEL_SAMSUNG_AMB670YF01 is not set
+CONFIG_DRM_DISPLAY_DSC_HELPER=y
+
+# Console & DRM framebuffer support for tty1/tty2 bring-up
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+
+# Hinge hall sensor (tlmm 80 -> gpio-keys SW_LID) & evdev
+CONFIG_INPUT_EVDEV=y
+CONFIG_KEYBOARD_GPIO=y
+
+# Bring-up initramfs USB gadget (NCM + ACM serial) & ext4 rootfs
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_NCM=y
+CONFIG_USB_CONFIGFS_ACM=y
+# CONFIG_USB_ETH is not set
+CONFIG_EXT4_FS=y
+CONFIG_ZRAM=m
+CONFIG_ZRAM_DEF_COMP_ZSTD=y
+
+# Ensure clk_ignore_unused + pd_ignore_unused survive ABL bootargs & capture ramoops logs
+CONFIG_CMDLINE="clk_ignore_unused pd_ignore_unused"
+CONFIG_CMDLINE_EXTEND=y
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+
+# Avoid host OpenSSL ENGINE_* removal breaking certs/extract-cert on Linux 6.7
+# CONFIG_MODULE_SIG is not set
+# CONFIG_SYSTEM_TRUSTED_KEYRING is not set
+# CONFIG_SYSTEM_REVOCATION_LIST is not set
+# CONFIG_SECONDARY_TRUSTED_KEYRING is not set
+# CONFIG_INTEGRITY_SIGNATURE is not set
+# CONFIG_IMA is not set
+# CONFIG_EVM is not set
+

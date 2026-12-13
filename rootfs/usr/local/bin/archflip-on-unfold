@@ -1,0 +1,8 @@
+#!/bin/sh
+# Hook run by archflip-hinge-tty on Unfold (Main S6E3HAD 1080x2640 -> tty1)
+[ -w /sys/class/backlight/ae96000.dsi.0/bl_power ] && echo 4 > /sys/class/backlight/ae96000.dsi.0/bl_power
+[ -w /sys/class/backlight/ae96000.dsi.0/brightness ] && echo 0 > /sys/class/backlight/ae96000.dsi.0/brightness
+[ -w /sys/class/backlight/ae94000.dsi.0/bl_power ] && echo 0 > /sys/class/backlight/ae94000.dsi.0/bl_power
+[ -w /sys/class/backlight/ae94000.dsi.0/brightness ] && echo 2047 > /sys/class/backlight/ae94000.dsi.0/brightness
+[ -c /dev/tty1 ] && stty -F /dev/tty1 cols 135 rows 165 2>/dev/null || true
+exit 0

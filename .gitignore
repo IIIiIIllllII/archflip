@@ -1,0 +1,13 @@
+# Local reference clones & build outputs
+refs/
+build/
+out/
+dumps/
+__pycache__/
+*.pyc
+*.img
+*.tar.gz
+*.tar.xz
+*.dtb
+*.dtbo
+packages/archflip-hinge-tty/archflip-hinge-tty

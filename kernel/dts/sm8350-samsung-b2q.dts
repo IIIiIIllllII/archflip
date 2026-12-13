@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include "sm8350.dtsi"
+#include "pm8350.dtsi"
+
+/ {
+	model = "Samsung Galaxy Z Flip3 5G (SM-F711N)";
+	compatible = "samsung,b2q", "qcom,sm8350";
+	chassis-type = "handset";
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		bootargs = "console=tty0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused initcall_blacklist=of_platform_sync_state_init,sync_state_resume_initcall loglevel=7";
+
+		/* Verified bootloader splash framebuffer from live.dtb (splash_memory@e4000000) */
+		framebuffer@e4000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xe4000000 0x0 0x2300000>;
+			width = <1080>;
+			height = <2640>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	/* Verified RAM banks from live.dtb (8 GB SM-F711N); ABL /memory overrides if present. */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x39700000>,
+		      <0x0 0xc0000000 0x1 0xc0000000>,
+		      <0x0 0xb9d00000 0x0 0x01e00000>;
+	};
+
+	reserved-memory {
+		/* Verified Samsung/Qualcomm no-map regions from live.dtb */
+		hdm_region@9fb00000 {
+			reg = <0x0 0x9fb00000 0x0 0x1000>;
+			no-map;
+		};
+
+		kaslr_region@a0001000 {
+			reg = <0x0 0xa0001000 0x0 0x1000>;
+			no-map;
+		};
+
+		tima_region@b0100000 {
+			reg = <0x0 0xb0100000 0x0 0x100000>;
+			no-map;
+		};
+
+		uh_heap_region@b0200000 {
+			reg = <0x0 0xb0200000 0x0 0x200000>;
+			no-map;
+		};
+
+		uh_guest_region@b0400000 {
+			reg = <0x0 0xb0400000 0x0 0x1400000>;
+			no-map;
+		};
+
+		hyp_reserved_mem@d0000000 {
+			reg = <0x0 0xd0000000 0x0 0x800000>;
+			no-map;
+		};
+
+		pil_trustedvm_mem@d0800000 {
+			reg = <0x0 0xd0800000 0x0 0x76f7000>;
+			no-map;
+		};
+
+		qrtr_shbuf@d7ef7000 {
+			reg = <0x0 0xd7ef7000 0x0 0x9000>;
+			no-map;
+		};
+
+		chan0_shbuf@d7f00000 {
+			reg = <0x0 0xd7f00000 0x0 0x80000>;
+			no-map;
+		};
+
+		chan1_shbuf@d7f80000 {
+			reg = <0x0 0xd7f80000 0x0 0x80000>;
+			no-map;
+		};
+
+		removed_mem@d8800000 {
+			reg = <0x0 0xd8800000 0x0 0x5e00000>;
+			no-map;
+		};
+
+		splash_memory@e4000000 {
+			reg = <0x0 0xe4000000 0x0 0x2300000>;
+			no-map;
+		};
+
+		dfps_data_memory@e6300000 {
+			reg = <0x0 0xe6300000 0x0 0x100000>;
+			no-map;
+		};
+
+		sec_debug_region@f0000000 {
+			reg = <0x0 0xf0000000 0x0 0x900000>;
+			no-map;
+		};
+
+		ss_plog@f0900000 {
+			reg = <0x0 0xf0900000 0x0 0x200000>;
+			no-map;
+		};
+
+		ramoops@f0b00000 {
+			compatible = "ramoops";
+			reg = <0x0 0xf0b00000 0x0 0x100000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x40000>;
+			pmsg-size = <0x40000>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&key_vol_up_default>, <&folder_hall_irq>;
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm8350_gpios 6 GPIO_ACTIVE_LOW>;
+			linux,code = <115>; /* KEY_VOLUMEUP */
+			debounce-interval = <15>;
+			linux,can-disable;
+			wakeup-source;
+		};
+
+		switch-lid {
+			label = "Hinge Hall";
+			gpios = <&tlmm 80 GPIO_ACTIVE_LOW>;
+			linux,input-type = <5>; /* EV_SW */
+			linux,code = <0>; /* SW_LID */
+		};
+	};
+
+	/* Display + main touchscreen PMIC (S2DOS05 @ 0x60) on GPIO I2C (104/105). */
+	i2c-s2dos05 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 104 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 105 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		s2dos05@60 {
+			compatible = "samsung,s2dos05";
+			reg = <0x60>;
+
+			regulators {
+				panel_vdd3: ldo1 {
+					regulator-name = "panel_vdd3";
+					regulator-min-microvolt = <1800000>;
+					regulator-max-microvolt = <1800000>;
+					regulator-boot-on;
+					regulator-always-on;
+				};
+
+				tsp_vdd: ldo2 {
+					regulator-name = "s2dos05-l2";
+					regulator-min-microvolt = <1800000>;
+					regulator-max-microvolt = <1800000>;
+					regulator-boot-on;
+				};
+
+				tsp_avdd: ldo3 {
+					regulator-name = "s2dos05-l3";
+					regulator-min-microvolt = <3000000>;
+					regulator-max-microvolt = <3000000>;
+					regulator-boot-on;
+				};
+
+				panel_vci: ldo4 {
+					regulator-name = "panel_vci";
+					regulator-min-microvolt = <3000000>;
+					regulator-max-microvolt = <3000000>;
+					regulator-boot-on;
+					regulator-always-on;
+				};
+
+				panel_vddr: buck1 {
+					regulator-name = "panel_vddr";
+					regulator-min-microvolt = <1200000>;
+					regulator-max-microvolt = <1800000>;
+					regulator-boot-on;
+					regulator-always-on;
+				};
+			};
+		};
+	};
+
+	/* Boot-on placeholder for s2mpb02-ldo11. */
+	panel_vci_sub_reg: regulator-panel-vci-sub {
+		compatible = "regulator-fixed";
+		regulator-name = "panel_vci_sub";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-boot-on;
+	};
+
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm8350-rpmh-regulators";
+		qcom,pmic-id = "b";
+
+		vreg_l1b_0p91: ldo1 {
+			regulator-name = "vreg_l1b_0p91";
+			regulator-min-microvolt = <912000>;
+			regulator-max-microvolt = <920000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l2b_3p07: ldo2 {
+			regulator-name = "vreg_l2b_3p07";
+			regulator-min-microvolt = <3072000>;
+			regulator-max-microvolt = <3072000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l5b_0p88: ldo5 {
+			regulator-name = "vreg_l5b_0p88";
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <888000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l6b_1p2: ldo6 {
+			regulator-name = "vreg_l6b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1208000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l7b_2p96: ldo7 {
+			regulator-name = "vreg_l7b_2p96";
+			regulator-min-microvolt = <2400000>;
+			regulator-max-microvolt = <3008000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l9b_1p2: ldo9 {
+			regulator-name = "vreg_l9b_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm8350c-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		vreg_l1c_1p8: ldo1 {
+			regulator-name = "vreg_l1c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l7c_3p0: ldo7 {
+			regulator-name = "vreg_l7c_3p0";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l8c_1p8: ldo8 {
+			regulator-name = "vreg_l8c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-boot-on;
+		};
+	};
+};
+
+&dispcc {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+
+	zap-shader {
+		memory-region = <&pil_gpu_mem>;
+		firmware-name = "qcom/sm8350/samsung/b2q/a660_zap.mdt";
+	};
+};
+
+&gpi_dma0 {
+	status = "okay";
+};
+
+&gpi_dma2 {
+	status = "okay";
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&qupv3_id_2 {
+	status = "okay";
+};
+
+&i2c4 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	touchscreen@49 {
+		compatible = "st,fts9cu80f";
+		reg = <0x49>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <23 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_main_irq>;
+		vdd-supply = <&tsp_vdd>;
+		avdd-supply = <&tsp_avdd>;
+		touchscreen-size-x = <4096>;
+		touchscreen-size-y = <4096>;
+	};
+};
+
+&i2c17 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	touchscreen@20 {
+		compatible = "zinitix,bt541";
+		reg = <0x20>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <34 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_cover_irq>;
+		vdd-supply = <&vreg_l8c_1p8>;
+		vddo-supply = <&vreg_l7c_3p0>;
+		touchscreen-size-x = <512>;
+		touchscreen-size-y = <260>;
+		zinitix,mode = <2>;
+	};
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,s6e3had-amf670za01";
+		reg = <0>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_za01_reset>, <&panel_za01_te>;
+		reset-gpios = <&tlmm 22 GPIO_ACTIVE_LOW>;
+		vdd3-supply = <&panel_vdd3>;
+		vddr-supply = <&panel_vddr>;
+		vci-supply = <&panel_vci>;
+
+		port {
+			panel_za01_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_za01_in>;
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&vreg_l5b_0p88>;
+	status = "okay";
+};
+
+&mdss_dsi1 {
+	vdda-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,s6e36w3-amb190zb01";
+		reg = <0>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_zb01_reset>, <&panel_zb01_te>;
+		reset-gpios = <&tlmm 17 GPIO_ACTIVE_LOW>;
+		vdd3-supply = <&vreg_l8c_1p8>;
+		vci-supply = <&panel_vci_sub_reg>;
+
+		port {
+			panel_zb01_in: endpoint {
+				remote-endpoint = <&mdss_dsi1_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi1_out {
+	data-lanes = <0>;
+	remote-endpoint = <&panel_zb01_in>;
+};
+
+&mdss_dsi1_phy {
+	vdds-supply = <&vreg_l5b_0p88>;
+	status = "okay";
+};
+
+&pm8350_gpios {
+	key_vol_up_default: key-vol-up-default-state {
+		pins = "gpio6";
+		function = "normal";
+		power-source = <1>;
+		input-enable;
+		bias-pull-up;
+	};
+};
+
+&tlmm {
+	/*
+	 * Reserve all TLMM GPIOs except verified b2q bring-up pins
+	 * (17=cover_rst, 20-21=i2c4, 22=main_rst, 23=main_tsp_irq,
+	 *  34=cover_tsp_irq, 72-73=i2c17, 80=hinge_hall, 82=main_te,
+	 *  83=cover_te, 203=ufs_rst)
+	 * so pinctrl-sm8350 never touches TrustZone/XPU-locked pins (e.g. eSE SPI 56..59).
+	 */
+	gpio-reserved-ranges = <0 17>, <18 2>, <24 10>, <35 37>, <74 6>, <81 1>, <84 20>, <106 97>;
+
+	ts_main_irq: ts-main-irq-state {
+		pins = "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	ts_cover_irq: ts-cover-irq-state {
+		pins = "gpio34";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-pull-up;
+	};
+
+	folder_hall_irq: folder-hall-irq-state {
+		pins = "gpio80";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	panel_za01_reset: panel-za01-reset-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_za01_te: panel-za01-te-state {
+		pins = "gpio82";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	panel_zb01_reset: panel-zb01-reset-state {
+		pins = "gpio17";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_zb01_te: panel-zb01-te-state {
+		pins = "gpio83";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
+&ufs_mem_hc {
+	reset-gpios = <&tlmm 203 GPIO_ACTIVE_LOW>;
+	vcc-supply = <&vreg_l7b_2p96>;
+	vcc-max-microamp = <800000>;
+	vccq-supply = <&vreg_l9b_1p2>;
+	vccq-max-microamp = <900000>;
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l5b_0p88>;
+	vdda-pll-supply = <&vreg_l6b_1p2>;
+	status = "okay";
+};
+
+&usb_1 {
+	/*
+	 * Matches sm8350-mainline bring-up: avoid interconnect driver blocking
+	 * USB regulators and use HS-only UTMI pipe clock for reliable USB gadget.
+	 */
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+	qcom,select-utmi-as-pipe-clk;
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+};
+
+&usb_1_hsphy {
+	vdda-pll-supply = <&vreg_l5b_0p88>;
+	vdda18-supply = <&vreg_l1c_1p8>;
+	vdda33-supply = <&vreg_l2b_3p07>;
+	status = "okay";
+};

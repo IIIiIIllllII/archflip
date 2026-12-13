@@ -1,0 +1,7 @@
+#!/bin/sh
+# Bind the USB gadget set up by initramfs if UDC appears after switch_root.
+G=/sys/kernel/config/usb_gadget/g1
+[ -d "$G" ] || mount -t configfs configfs /sys/kernel/config 2>/dev/null
+[ -f "$G/UDC" ] || exit 0
+[ -n "$(cat "$G/UDC")" ] && exit 0
+echo "$1" > "$G/UDC"

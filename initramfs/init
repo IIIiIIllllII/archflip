@@ -1,0 +1,132 @@
+#!/bin/busybox sh
+# archflip (samsung-b2q / SM8350) bring-up initramfs:
+#   - USB NCM networking (172.16.42.1/24) + udhcpd + telnetd
+#   - USB ACM serial shell (/dev/ttyGS0)
+#   - Switches root to ext4 on PARTNAME=userdata (unless archflip.noswitch is set)
+
+/bin/busybox mkdir -p /usr/bin /usr/sbin
+/bin/busybox --install -s
+
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t configfs configfs /sys/kernel/config
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+
+exec >/dev/kmsg 2>&1
+echo "archflip-initramfs: started"
+
+# Optional watchdog warm-reboot for ramoops/pstore debugging: archflip.reboot_after=N
+RA=$(sed -n 's/.*archflip\.reboot_after=\([0-9]*\).*/\1/p' /proc/cmdline)
+if [ -n "$RA" ]; then
+	(
+		sleep "$RA"
+		echo "archflip-initramfs: reboot_after=$RA reached, triggering warm reboot"
+		echo b > /proc/sysrq-trigger
+	) &
+fi
+
+# Wait briefly for USB Device Controller (UDC)
+n=0
+while [ -z "$(ls /sys/class/udc 2>/dev/null)" ] && [ $n -lt 3 ]; do
+	[ $n -eq 0 ] && echo "archflip-initramfs: waiting for UDC"
+	n=$((n + 1))
+	sleep 1
+done
+UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+echo "archflip-initramfs: UDC=${UDC:-none} after ${n}s"
+
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p "$G" && cd "$G"
+echo 0x18d1 > idVendor
+echo 0xd001 > idProduct
+echo 0xef > bDeviceClass
+echo 0x02 > bDeviceSubClass
+echo 0x01 > bDeviceProtocol
+mkdir -p strings/0x409
+echo "Samsung" > strings/0x409/manufacturer
+echo "Galaxy Z Flip3 (archflip)" > strings/0x409/product
+echo "b2q-$(cat /proc/sys/kernel/random/boot_id | cut -c1-8)" > strings/0x409/serialnumber
+mkdir -p functions/ncm.usb0 functions/acm.gs0 configs/c.1/strings/0x409
+echo "NCM + ACM" > configs/c.1/strings/0x409/configuration
+ln -s functions/ncm.usb0 configs/c.1/
+ln -s functions/acm.gs0 configs/c.1/
+[ -n "$UDC" ] && echo "$UDC" > UDC
+cd /
+
+if [ -n "$UDC" ]; then
+	for _ in $(seq 1 10); do
+		ip link show usb0 >/dev/null 2>&1 && break
+		sleep 1
+	done
+fi
+
+ip addr add 172.16.42.1/24 dev usb0 2>/dev/null
+ip link set usb0 up 2>/dev/null
+
+mkdir -p /var/lib/misc
+cat > /etc/udhcpd.conf <<'EOC'
+start 172.16.42.2
+end 172.16.42.2
+interface usb0
+max_leases 1
+option subnet 255.255.255.0
+EOC
+touch /var/lib/misc/udhcpd.leases
+
+udhcpd -f /etc/udhcpd.conf &
+UDHCPD_PID=$!
+telnetd -F -l /bin/sh -b 172.16.42.1 &
+TELNETD_PID=$!
+(
+	while true; do
+		[ -e /dev/ttyGS0 ] && sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+		sleep 1
+	done
+) &
+SERIAL_PID=$!
+
+echo "archflip-initramfs: USB ready (ttyGS0 + NCM 172.16.42.1)"
+
+find_part() {
+	PART=""
+	n=0
+	while [ -z "$PART" ] && [ $n -lt 30 ]; do
+		for d in /sys/class/block/*; do
+			grep -qx "PARTNAME=$1" "$d/uevent" 2>/dev/null && PART=$(cat "$d/dev")
+		done
+		[ -z "$PART" ] && { n=$((n + 1)); sleep 1; }
+	done
+	[ -n "$PART" ] || { echo "archflip-initramfs: PARTNAME=$1 not found" >&2; return 1; }
+	mkdir -p /dev/archflip
+	rm -f "/dev/archflip/$1"
+	mknod "/dev/archflip/$1" b "${PART%:*}" "${PART#*:}"
+	echo "/dev/archflip/$1"
+}
+
+try_root() {
+	mkdir -p /sysroot
+	mount -t ext4 -o rw "$1" /sysroot || { echo "archflip-initramfs: mount $1 failed"; return 1; }
+	if [ -e /sysroot/sbin/init ] || [ -L /sysroot/sbin/init ]; then
+		echo "archflip-initramfs: switching to rootfs on $1"
+		kill "$SERIAL_PID" "$TELNETD_PID" "$UDHCPD_PID" 2>/dev/null
+		umount /sys/kernel/debug /sys/kernel/config /dev/pts 2>/dev/null
+		exec switch_root /sysroot /sbin/init
+	fi
+	echo "archflip-initramfs: no /sbin/init on $1"
+	umount /sysroot
+	return 1
+}
+
+if ! grep -q 'archflip.noswitch' /proc/cmdline; then
+	ROOT_PART=$(sed -n 's/.*archflip\.rootpart=\([^ ]*\).*/\1/p' /proc/cmdline)
+	ROOT_PART=${ROOT_PART:-userdata}
+	DEV=$(find_part "$ROOT_PART") && try_root "$DEV"
+else
+	echo "archflip-initramfs: archflip.noswitch set, staying in bring-up shell"
+fi
+
+dmesg > /tmp/dmesg-boot.txt
+while true; do sleep 3600; done

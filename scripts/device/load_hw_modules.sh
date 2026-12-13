@@ -28,6 +28,7 @@ for m in \
 	max17042_battery \
 	ath11k \
 	ath11k_pci \
+	qcom_q6v5_pas \
 	cs_dsp \
 	snd-soc-wm-adsp \
 	snd-soc-cs35l41-lib \

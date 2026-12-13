@@ -164,12 +164,8 @@ static void fts_drain_fifo(struct fts_data *ts)
 	left = buf[7] & 0x1f;
 	if (left >= FTS_FIFO_MAX)
 		left = FTS_FIFO_MAX - 1;
-	if (!buf[0] && !left) {
-		dev_info_ratelimited(&ts->client->dev, "empty evt0=%8ph\n", buf);
+	if (!buf[0] && !left)
 		goto out;
-	}
-	if ((buf[0] & 0x03) != FTS_COORDINATE_EVENT)
-		dev_info_ratelimited(&ts->client->dev, "non-coord evt0=%8ph left=%u\n", buf, left);
 
 	if (left) {
 		ret = fts_read(ts, FTS_READ_ALL_EVENT, buf + FTS_EVENT_SIZE,

@@ -757,14 +757,14 @@
 	pinctrl-0 = <&pcie0_default_state>;
 	perst-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
 	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
-	status = "okay";
+	status = "disabled";
 };
 
 &pcie0_phy {
 	vdda-phy-supply = <&vreg_l5b_0p88>;
 	vdda-pll-supply = <&vreg_l6b_1p2>;
 	power-domains = <&qca6490_pd>;
-	status = "okay";
+	status = "disabled";
 };
 
 &ufs_mem_hc {

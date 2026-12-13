@@ -1,0 +1,14 @@
+[Unit]
+Description=Qualcomm Protection Domain Mapper (ADSP Audio)
+After=archflip-hw.service
+Requires=archflip-hw.service
+Before=sddm.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pd-mapper
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

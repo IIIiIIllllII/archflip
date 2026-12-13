@@ -1,0 +1,14 @@
+[Unit]
+Description=Load archflip hardware modules (Wi-Fi, Battery, ADSP Audio)
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=NetworkManager.service sddm.service archflip-pd-mapper.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1 > /sys/class/firmware/timeout'
+ExecStart=/root/archflip/scripts/device/load_hw_modules.sh
+
+[Install]
+WantedBy=multi-user.target

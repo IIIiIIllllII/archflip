@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Plasma/Wayland-safe hinge watcher for Samsung Galaxy Z Flip 3 (archflip).
+- Unfold (SW_LID=0): Main panel ON, Cover OFF, chvt 1 (KDE Plasma landscape)
+- Fold   (SW_LID=1): Main panel OFF, chvt 2 (Cover Mini Workspace), Cover ON
+"""
+import glob
+import os
+import struct
+import subprocess
+import time
+
+EV_SW = 0x05
+SW_LID = 0x00
+EVENT_FMT = "llHHi"
+EVENT_SIZE = struct.calcsize(EVENT_FMT)
+
+MAIN_BL = "/sys/class/backlight/ae94000.dsi.0"
+COVER_BL = "/sys/class/backlight/ae96000.dsi.0"
+
+
+def find_lid_evdev():
+    for path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            if open(path).read().strip() == "gpio-keys":
+                ev = os.path.basename(os.path.dirname(os.path.dirname(path)))
+                return f"/dev/input/{ev}"
+        except OSError:
+            pass
+    return "/dev/input/event2"
+
+
+def set_bl(path, power, brightness):
+    try:
+        with open(f"{path}/bl_power", "w") as f:
+            f.write(str(power))
+        with open(f"{path}/brightness", "w") as f:
+            f.write(str(brightness))
+    except OSError:
+        pass
+
+
+def configure_kwin():
+    socks = sorted(glob.glob("/run/user/1000/wayland-*"))
+    socks = [s for s in socks if not s.endswith(".lock")]
+    if not socks:
+        return
+    ws = os.path.basename(socks[0])
+    subprocess.run(
+        [
+            "su", "-s", "/bin/sh", "alarm", "-c",
+            f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} "
+            "kscreen-doctor output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def on_unfold():
+    set_bl(COVER_BL, 4, 0)
+    subprocess.run(["chvt", "1"], check=False)
+    set_bl(MAIN_BL, 0, 2047)
+    time.sleep(0.3)
+    configure_kwin()
+
+
+def on_fold():
+    set_bl(MAIN_BL, 4, 0)
+    subprocess.run(["chvt", "2"], check=False)
+    set_bl(COVER_BL, 0, 255)
+
+
+def main():
+    dev = find_lid_evdev()
+    print(f"archflip-hinge-plasma: monitoring {dev}", flush=True)
+    with open(dev, "rb") as f:
+        while True:
+            data = f.read(EVENT_SIZE)
+            if len(data) != EVENT_SIZE:
+                continue
+            _, _, ev_type, code, value = struct.unpack(EVENT_FMT, data)
+            if ev_type == EV_SW and code == SW_LID:
+                if value == 1:
+                    print("archflip-hinge-plasma: FOLD -> tty2 cover workspace", flush=True)
+                    on_fold()
+                else:
+                    print("archflip-hinge-plasma: UNFOLD -> tty1 plasma", flush=True)
+                    on_unfold()
+
+
+if __name__ == "__main__":
+    main()

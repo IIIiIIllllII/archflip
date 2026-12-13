@@ -1,0 +1,19 @@
+[Unit]
+Description=archflip Cover Mini Workspace Dashboard on tty2
+After=multi-user.target archflip-hw.service
+Conflicts=getty@tty2.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/archflip-cover-dash
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty2
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -6,8 +6,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MOD_DIR="$(cd "$SCRIPT_DIR/../../kernel/modules" && pwd)"
 FW_DIR="/usr/lib/firmware/qcom/sm8350/samsung/b2q"
 
-# Copy read-only Samsung-signed ADSP firmware from apnhlos/modem partition if missing
-if [ ! -f "$FW_DIR/adsp.mdt" ]; then
+# Avoid 60s userspace firmware fallback delay on optional ath11k firmware-2.bin
+echo 1 > /sys/class/firmware/timeout 2>/dev/null || true
+
+# Copy read-only Samsung-signed ADSP firmware + PD mapper JSONs from apnhlos/modem if missing
+if [ ! -f "$FW_DIR/adsp.mdt" ] || [ ! -f "$FW_DIR/adspr.jsn" ]; then
 	mkdir -p /mnt/fw "$FW_DIR"
 	for pname in apnhlos modem; do
 		DEV=""
@@ -18,9 +21,8 @@ if [ ! -f "$FW_DIR/adsp.mdt" ]; then
 			fi
 		done
 		if [ -n "$DEV" ] && mount -o ro "$DEV" /mnt/fw 2>/dev/null; then
-			cp /mnt/fw/image/adsp.* "$FW_DIR/" 2>/dev/null || true
+			cp /mnt/fw/image/adsp.* /mnt/fw/image/*.jsn "$FW_DIR/" 2>/dev/null || true
 			umount /mnt/fw
-			[ -f "$FW_DIR/adsp.mdt" ] && break
 		fi
 	done
 fi

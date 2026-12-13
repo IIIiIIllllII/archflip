@@ -1,0 +1,13 @@
+[Unit]
+Description=archflip Plasma-safe Hinge Switcher (Unfold->tty1 Plasma, Fold->tty2 Cover Workspace)
+After=multi-user.target sddm.service
+Conflicts=archflip-hinge-tty.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/archflip-hinge-plasma
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

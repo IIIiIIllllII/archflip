@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Plasma/Wayland-safe hinge watcher for Samsung Galaxy Z Flip 3 (archflip).
-- Unfold (SW_LID=0): Main panel ON, Cover OFF, chvt 1 (KDE Plasma landscape)
-- Fold   (SW_LID=1): Main panel OFF, chvt 2 (Cover Mini Workspace), Cover ON
+"""Pure Wayland/KWin hinge switcher for Samsung Galaxy Z Flip 3 (archflip).
+- Unfold (SW_LID=0): Main DSI-1 ON (landscape left), Cover DSI-2 OFF
+- Fold   (SW_LID=1): Cover DSI-2 ON (rotated 90deg right, 512x260), Main DSI-1 OFF
 """
 import glob
 import os
 import struct
 import subprocess
-import time
 
 EV_SW = 0x05
 SW_LID = 0x00
@@ -39,7 +38,7 @@ def set_bl(path, power, brightness):
         pass
 
 
-def configure_kwin():
+def kscreen(args):
     socks = sorted(glob.glob("/run/user/1000/wayland-*"))
     socks = [s for s in socks if not s.endswith(".lock")]
     if not socks:
@@ -48,8 +47,7 @@ def configure_kwin():
     subprocess.run(
         [
             "su", "-s", "/bin/sh", "alarm", "-c",
-            f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} "
-            "kscreen-doctor output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable",
+            f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} kscreen-doctor {args}",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -57,27 +55,15 @@ def configure_kwin():
     )
 
 
-def set_fbcon_rotate(val):
-    try:
-        with open("/sys/class/graphics/fbcon/rotate", "w") as f:
-            f.write(str(val))
-    except OSError:
-        pass
-
-
 def on_unfold():
     set_bl(COVER_BL, 4, 0)
-    set_fbcon_rotate(0)
-    subprocess.run(["chvt", "1"], check=False)
+    kscreen("output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable")
     set_bl(MAIN_BL, 0, 2047)
-    time.sleep(0.3)
-    configure_kwin()
 
 
 def on_fold():
     set_bl(MAIN_BL, 4, 0)
-    subprocess.run(["chvt", "2"], check=False)
-    set_fbcon_rotate(1)
+    kscreen("output.DSI-2.enable output.DSI-2.rotation.right output.DSI-1.disable")
     set_bl(COVER_BL, 0, 255)
 
 
@@ -92,10 +78,10 @@ def main():
             _, _, ev_type, code, value = struct.unpack(EVENT_FMT, data)
             if ev_type == EV_SW and code == SW_LID:
                 if value == 1:
-                    print("archflip-hinge-plasma: FOLD -> tty2 cover workspace", flush=True)
+                    print("archflip-hinge-plasma: FOLD -> DSI-2 (right 90deg)", flush=True)
                     on_fold()
                 else:
-                    print("archflip-hinge-plasma: UNFOLD -> tty1 plasma", flush=True)
+                    print("archflip-hinge-plasma: UNFOLD -> DSI-1 (left 90deg)", flush=True)
                     on_unfold()
 
 

@@ -24,6 +24,20 @@ install -m 644 "$REPO_DIR/rootfs/etc/systemd/system/archflip-pd-mapper.service" 
 install -m 644 "$REPO_DIR/rootfs/etc/systemd/system/archflip-cover-dash.service" /etc/systemd/system/
 install -m 644 "$REPO_DIR/rootfs/etc/systemd/system/archflip-hinge-plasma.service" /etc/systemd/system/
 
+install -m 644 "$REPO_DIR/rootfs/etc/systemd/logind.conf.d/10-archflip-lid.conf" /etc/systemd/logind.conf.d/
+mkdir -p /home/alarm/.config
+cat > /home/alarm/.config/powerdevilrc <<'EOP'
+[AC][SuspendAndShutdown]
+LidAction=0
+
+[Battery][SuspendAndShutdown]
+LidAction=0
+
+[LowBattery][SuspendAndShutdown]
+LidAction=0
+EOP
+chown alarm:alarm /home/alarm/.config/powerdevilrc
+
 # Ensure archflip-hw.service points to the actual repo path
 sed -i "s|/root/archflip|$REPO_DIR|g" /etc/systemd/system/archflip-hw.service
 

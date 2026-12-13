@@ -4,8 +4,14 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include "sm8350.dtsi"
 #include "pm8350.dtsi"
+
+/delete-node/ &pil_camera_mem;
+/delete-node/ &pil_video_mem;
+/delete-node/ &pil_cvp_mem;
 
 / {
 	model = "Samsung Galaxy Z Flip3 5G (SM-F711N)";
@@ -236,6 +242,53 @@
 		pinctrl-0 = <&cnss_wlan_sleep>;
 		pinctrl-1 = <&cnss_wlan_active>;
 	};
+
+	sound {
+		compatible = "qcom,sm8250-sndcard";
+		model = "Samsung Galaxy Z Flip3";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pri_mi2s_active>;
+
+		mm1-dai-link {
+			link-name = "MultiMedia1";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+			};
+		};
+
+		mm2-dai-link {
+			link-name = "MultiMedia2";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+			};
+		};
+
+		mm3-dai-link {
+			link-name = "MultiMedia3";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+			};
+		};
+
+		speaker-dai-link {
+			link-name = "Speaker Playback";
+
+			cpu {
+				sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&speaker_top 0>, <&speaker_bottom 0>;
+			};
+		};
+	};
 };
 
 &apps_rsc {
@@ -401,6 +454,57 @@
 	};
 };
 
+&adsp {
+	firmware-name = "qcom/sm8350/samsung/b2q/adsp.mdt";
+	status = "okay";
+};
+
+&pil_adsp_mem {
+	reg = <0x0 0x85200000 0x0 0x3000000>;
+};
+
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+};
+
+&i2c5 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	speaker_bottom: cs35l41@40 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x40>;
+		#sound-dai-cells = <1>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <26 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 93 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&vph_pwr>;
+		VP-supply = <&vph_pwr>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,asp-sdout-hiz = <3>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l41_gpio_default>;
+		sound-name-prefix = "Bottom";
+	};
+
+	speaker_top: cs35l41@41 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x41>;
+		#sound-dai-cells = <1>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <26 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 97 GPIO_ACTIVE_HIGH>;
+		VA-supply = <&vph_pwr>;
+		VP-supply = <&vph_pwr>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,asp-sdout-hiz = <3>;
+		sound-name-prefix = "Top";
+	};
+};
+
 &i2c7 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -517,7 +621,44 @@
 	 *  82=main_te, 83=cover_te, 94-96=pcie0, 104-105=s2dos05, 203=ufs_rst)
 	 * so pinctrl-sm8350 never touches TrustZone/XPU-locked pins (e.g. eSE SPI 56..59).
 	 */
-	gpio-reserved-ranges = <0 17>, <18 2>, <24 8>, <35 29>, <65 7>, <74 6>, <81 1>, <84 10>, <97 7>, <106 97>;
+	gpio-reserved-ranges = <0 17>, <18 2>, <27 5>, <35 29>, <65 7>, <74 6>, <81 1>, <84 9>, <98 6>, <106 19>, <129 74>;
+
+	cs35l41_gpio_default: cs35l41-gpio-default-state {
+		pins = "gpio26", "gpio93", "gpio97";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	pri_mi2s_active: pri-mi2s-active-state {
+		sck-pins {
+			pins = "gpio125";
+			function = "mi2s0_sck";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		data0-pins {
+			pins = "gpio126";
+			function = "mi2s0_data0";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		data1-pins {
+			pins = "gpio127";
+			function = "mi2s0_data1";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio128";
+			function = "mi2s0_ws";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
 
 	cnss_wlan_sleep: cnss-wlan-sleep-state {
 		pins = "gpio64";

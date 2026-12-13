@@ -347,7 +347,7 @@
 
 		pm8350_s11: smps11 {
 			regulator-name = "pm8350_s11";
-			regulator-min-microvolt = <1012000>;
+			regulator-min-microvolt = <952000>;
 			regulator-max-microvolt = <1012000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};

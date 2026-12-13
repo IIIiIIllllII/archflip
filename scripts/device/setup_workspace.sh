@@ -6,7 +6,7 @@ REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 
 echo "[1/5] Installing openssh, tmux, tailscale, and Plasma tray/audio packages..."
 pacman -S --needed --noconfirm \
-	openssh tmux tailscale \
+	openssh tmux tailscale foot \
 	plasma-nm plasma-pa powerdevil \
 	pipewire pipewire-alsa pipewire-pulse wireplumber alsa-utils
 

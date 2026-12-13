@@ -80,12 +80,20 @@ def start_cover_ui():
     ws = get_wayland_display()
     if not ws:
         return
-    cmd = (
-        f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} "
-        "konsole --fullscreen --hide-menubar --hide-tabbar "
-        "-p 'Appearance/Font=DejaVu Sans Mono,7,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' "
-        "-e /usr/local/bin/archflip-cover-dash"
-    )
+    if os.path.exists("/usr/bin/foot"):
+        term = (
+            "foot --fullscreen "
+            "-o pad=2x2 -o colors.background=000000 -o colors.foreground=e0e0e0 "
+            "-f 'DejaVu Sans Mono:size=7' "
+            "/usr/local/bin/archflip-cover-dash"
+        )
+    else:
+        term = (
+            "konsole --fullscreen --hide-menubar --hide-tabbar "
+            "-p 'Appearance/Font=DejaVu Sans Mono,7,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' "
+            "-e /usr/local/bin/archflip-cover-dash"
+        )
+    cmd = f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} {term}"
     cover_proc = subprocess.Popen(
         ["su", "-s", "/bin/sh", "alarm", "-c", cmd],
         stdout=subprocess.DEVNULL,

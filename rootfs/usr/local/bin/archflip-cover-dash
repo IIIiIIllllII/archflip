@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Sleek AMOLED TrueColor cover workspace dashboard for archflip (512x260)."""
+import glob
 import os
 import re
 import shutil
@@ -85,6 +86,24 @@ def bat_bar(cap):
     return f"{color}{'█' * filled}{DIM}{'░' * (blocks - filled)}{RST} {WHITE}{cap}%{RST}"
 
 
+def get_soc_temp():
+    best = None
+    for p in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+        val = read_file(p)
+        if val.lstrip("-").isdigit():
+            t = int(val) / 1000.0
+            if 5.0 <= t <= 130.0 and (best is None or t > best):
+                best = t
+    return best
+
+
+def temp_pill(t):
+    if t is None:
+        return ""
+    color = MINT if t < 55 else (AMBER if t < 75 else ROSE)
+    return f"{color}{t:.0f}°C{RST}"
+
+
 def render():
     cols, rows = shutil.get_terminal_size((64, 16))
     inner = max(20, cols - 2)
@@ -95,13 +114,15 @@ def render():
     ts_ip = get_ip("tailscale0")
     wl_ip = get_ip("wlp1s0")
     load = read_file("/proc/loadavg", "0.00").split()[0]
+    soc_t = get_soc_temp()
 
     sess = run(["tmux", "list-sessions", "-F", "#S"])
     sess_name = sess.splitlines()[0] if sess else ""
 
     # Header bar
     left_hdr = f" {CYAN}{BOLD}◆ ARCHFLIP{RST}  {MUTED}{now}{RST}"
-    right_hdr = f"{bat_bar(cap)} "
+    t_str = f"{temp_pill(soc_t)}  " if soc_t is not None else ""
+    right_hdr = f"{t_str}{bat_bar(cap)} "
     gap = max(1, inner - vis_len(left_hdr) - vis_len(right_hdr))
     hdr_line = left_hdr + (" " * gap) + right_hdr
 

@@ -28,6 +28,9 @@ if [ ! -f "$FW_DIR/adsp.mdt" ] || [ ! -f "$FW_DIR/adspr.jsn" ]; then
 fi
 
 for m in \
+	nvmem_qfprom \
+	qcom_tsens \
+	lmh \
 	max17042_battery \
 	ath11k \
 	ath11k_pci \

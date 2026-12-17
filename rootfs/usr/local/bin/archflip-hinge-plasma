@@ -83,8 +83,8 @@ def start_cover_ui():
     if os.path.exists("/usr/bin/foot"):
         term = (
             "foot --fullscreen "
-            "-o pad=2x2 -o colors.background=000000 -o colors.foreground=e0e0e0 "
-            "-f 'DejaVu Sans Mono:size=7' "
+            "-o pad=4x3 -o colors.background=000000 -o colors.foreground=ebf0f8 "
+            "-f 'DejaVu Sans Mono:size=8' "
             "/usr/local/bin/archflip-cover-dash"
         )
     else:

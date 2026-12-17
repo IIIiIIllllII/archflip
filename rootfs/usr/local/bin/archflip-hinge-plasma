@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Pure Wayland/KWin hinge switcher for Samsung Galaxy Z Flip 3 (archflip).
-- Unfold (SW_LID=0): Close cover workspace overlay, Main DSI-1 ON (landscape), Cover DSI-2 OFF
-- Fold   (SW_LID=1): Cover DSI-2 ON (90deg right, 512x260), launch fullscreen cover workspace
+- Unfold (SW_LID=0): Close cover workspace, re-enable virtual keyboard, Main DSI-1 ON (landscape)
+- Fold   (SW_LID=1): Disable virtual keyboard, Cover DSI-2 ON (90deg right, 512x260),
+                     launch fullscreen AMOLED cover workspace with idle burn-in auto-off
+                     and tap-to-wake on the cover touchscreen.
 """
 import glob
 import os
+import select
 import signal
 import struct
 import subprocess
@@ -18,18 +21,24 @@ EVENT_SIZE = struct.calcsize(EVENT_FMT)
 MAIN_BL = "/sys/class/backlight/ae94000.dsi.0"
 COVER_BL = "/sys/class/backlight/ae96000.dsi.0"
 
+# Turn off cover AMOLED backlight after N seconds of no cover touch (default: 1 hour)
+COVER_IDLE_OFF_SEC = int(os.environ.get("ARCHFLIP_COVER_IDLE_SEC", "3600"))
+
 cover_proc = None
+is_folded = False
+cover_lit = False
+last_activity = time.monotonic()
 
 
-def find_lid_evdev():
+def find_evdev_by_name(substr):
     for path in sorted(glob.glob("/sys/class/input/event*/device/name")):
         try:
-            if open(path).read().strip() == "gpio-keys":
+            if substr in open(path).read().strip():
                 ev = os.path.basename(os.path.dirname(os.path.dirname(path)))
                 return f"/dev/input/{ev}"
         except OSError:
             pass
-    return "/dev/input/event2"
+    return None
 
 
 def set_bl(path, power, brightness):
@@ -63,6 +72,16 @@ def kscreen(args):
     )
 
 
+def set_vkbd(enabled):
+    val = "true" if enabled else "false"
+    cmd = (
+        "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
+        f"qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Set "
+        f"org.kde.kwin.VirtualKeyboard enabled {val} >/dev/null 2>&1 || true"
+    )
+    subprocess.run(["su", "-s", "/bin/sh", "alarm", "-c", cmd], check=False)
+
+
 def stop_cover_ui():
     global cover_proc
     if cover_proc is not None and cover_proc.poll() is None:
@@ -93,12 +112,6 @@ def start_cover_ui():
             "-p 'Appearance/Font=DejaVu Sans Mono,7,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' "
             "-e /usr/local/bin/archflip-cover-dash"
         )
-    inhibit_cmd = (
-        f"XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
-        f"qdbus6 org.freedesktop.ScreenSaver /ScreenSaver Inhibit archflip cover >/dev/null 2>&1 || true"
-    )
-    subprocess.run(["su", "-s", "/bin/sh", "alarm", "-c", inhibit_cmd], check=False)
-
     cmd = f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} {term}"
     cover_proc = subprocess.Popen(
         [
@@ -114,17 +127,10 @@ def start_cover_ui():
     )
 
 
-def set_vkbd(enabled):
-    val = "true" if enabled else "false"
-    cmd = (
-        "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
-        f"qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Set "
-        f"org.kde.kwin.VirtualKeyboard enabled {val} >/dev/null 2>&1 || true"
-    )
-    subprocess.run(["su", "-s", "/bin/sh", "alarm", "-c", cmd], check=False)
-
-
 def on_unfold():
+    global is_folded, cover_lit
+    is_folded = False
+    cover_lit = False
     stop_cover_ui()
     set_bl(COVER_BL, 4, 0)
     kscreen("output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable")
@@ -133,6 +139,10 @@ def on_unfold():
 
 
 def on_fold():
+    global is_folded, cover_lit, last_activity
+    is_folded = True
+    cover_lit = True
+    last_activity = time.monotonic()
     set_vkbd(False)
     set_bl(MAIN_BL, 4, 0)
     kscreen("output.DSI-2.enable output.DSI-2.rotation.right output.DSI-1.disable")
@@ -142,21 +152,60 @@ def on_fold():
 
 
 def main():
-    dev = find_lid_evdev()
-    print(f"archflip-hinge-plasma: monitoring {dev}", flush=True)
-    with open(dev, "rb") as f:
-        while True:
-            data = f.read(EVENT_SIZE)
-            if len(data) != EVENT_SIZE:
-                continue
-            _, _, ev_type, code, value = struct.unpack(EVENT_FMT, data)
-            if ev_type == EV_SW and code == SW_LID:
-                if value == 1:
-                    print("archflip-hinge-plasma: FOLD -> DSI-2 cover workspace", flush=True)
-                    on_fold()
-                else:
-                    print("archflip-hinge-plasma: UNFOLD -> DSI-1 main plasma", flush=True)
-                    on_unfold()
+    global cover_lit, last_activity
+    lid_dev = find_evdev_by_name("gpio-keys") or "/dev/input/event2"
+    cover_ts_dev = find_evdev_by_name("Zinitix")
+    print(
+        f"archflip-hinge-plasma: lid={lid_dev} cover_ts={cover_ts_dev} idle_off={COVER_IDLE_OFF_SEC}s",
+        flush=True,
+    )
+
+    lid_fd = os.open(lid_dev, os.O_RDONLY | os.O_NONBLOCK)
+    ts_fd = None
+    if cover_ts_dev:
+        try:
+            ts_fd = os.open(cover_ts_dev, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            ts_fd = None
+
+    watch_fds = [lid_fd] + ([ts_fd] if ts_fd is not None else [])
+    while True:
+        r, _, _ = select.select(watch_fds, [], [], 5.0)
+        if lid_fd in r:
+            try:
+                while True:
+                    data = os.read(lid_fd, EVENT_SIZE)
+                    if len(data) != EVENT_SIZE:
+                        break
+                    _, _, ev_type, code, value = struct.unpack(EVENT_FMT, data)
+                    if ev_type == EV_SW and code == SW_LID:
+                        if value == 1:
+                            print("archflip-hinge-plasma: FOLD -> DSI-2 cover workspace", flush=True)
+                            on_fold()
+                        else:
+                            print("archflip-hinge-plasma: UNFOLD -> DSI-1 main plasma", flush=True)
+                            on_unfold()
+            except BlockingIOError:
+                pass
+
+        if ts_fd is not None and ts_fd in r:
+            try:
+                while os.read(ts_fd, EVENT_SIZE * 16):
+                    pass
+            except BlockingIOError:
+                pass
+            if is_folded:
+                last_activity = time.monotonic()
+                if not cover_lit:
+                    print("archflip-hinge-plasma: cover touch -> wake cover AMOLED", flush=True)
+                    set_bl(COVER_BL, 0, 255)
+                    cover_lit = True
+
+        if is_folded and cover_lit and COVER_IDLE_OFF_SEC > 0:
+            if time.monotonic() - last_activity >= COVER_IDLE_OFF_SEC:
+                print("archflip-hinge-plasma: cover idle timeout -> AMOLED off", flush=True)
+                set_bl(COVER_BL, 4, 0)
+                cover_lit = False
 
 
 if __name__ == "__main__":

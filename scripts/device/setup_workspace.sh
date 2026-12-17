@@ -37,6 +37,12 @@ LidAction=0
 LidAction=0
 EOP
 chown alarm:alarm /home/alarm/.config/powerdevilrc
+cat > /home/alarm/.config/kscreenlockerrc <<'EOL'
+[Daemon]
+Autolock=false
+LockOnResume=false
+EOL
+chown alarm:alarm /home/alarm/.config/kscreenlockerrc
 
 # Ensure archflip-hw.service points to the actual repo path
 sed -i "s|/root/archflip|$REPO_DIR|g" /etc/systemd/system/archflip-hw.service

@@ -516,6 +516,7 @@
 	battery@36 {
 		compatible = "maxim,max77849-battery";
 		reg = <0x36>;
+		maxim,rsns-microohm = <5000>;
 	};
 };
 

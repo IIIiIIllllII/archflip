@@ -1,0 +1,68 @@
+diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
+index e7d37e422..c289525bb 100644
+--- a/drivers/power/supply/max17042_battery.c
++++ b/drivers/power/supply/max17042_battery.c
+@@ -116,7 +116,35 @@ static int max17042_get_status(struct max17042_chip *chip, int *status)
+ 
+ 	ret = power_supply_am_i_supplied(chip->battery);
+ 	if (ret < 0) {
+-		*status = POWER_SUPPLY_STATUS_UNKNOWN;
++		if (!chip->pdata->enable_current_sense) {
++			*status = POWER_SUPPLY_STATUS_UNKNOWN;
++			return 0;
++		}
++
++		ret = regmap_read(chip->regmap, MAX17042_Current, &data);
++		if (ret < 0)
++			return ret;
++
++		avg_current = sign_extend32(data, 15);
++		if (avg_current < 0) {
++			*status = POWER_SUPPLY_STATUS_DISCHARGING;
++			return 0;
++		}
++
++		ret = regmap_read(chip->regmap, MAX17042_FullCAP, &charge_full);
++		if (ret < 0)
++			return ret;
++
++		ret = regmap_read(chip->regmap, MAX17042_RepCap, &charge_now);
++		if (ret < 0)
++			return ret;
++
++		if ((charge_full - charge_now) <= MAX17042_FULL_THRESHOLD)
++			*status = POWER_SUPPLY_STATUS_FULL;
++		else if (avg_current > 0)
++			*status = POWER_SUPPLY_STATUS_CHARGING;
++		else
++			*status = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		return 0;
+ 	}
+ 	if (ret == 0) {
+@@ -920,6 +948,10 @@ max17042_get_of_pdata(struct max17042_chip *chip)
+ 	if (of_property_read_u32(np, "maxim,rsns-microohm", &prop) == 0) {
+ 		pdata->r_sns = prop;
+ 		pdata->enable_current_sense = true;
++	} else if (of_device_is_compatible(np, "maxim,max77849-battery")) {
++		/* samsung-b2q MAX77705 fuelgauge uses 5 mOhm sense resistor */
++		pdata->r_sns = 5000;
++		pdata->enable_current_sense = true;
+ 	}
+ 
+ 	if (of_property_read_s32(np, "maxim,cold-temp", &pdata->temp_min))
+@@ -1090,6 +1122,15 @@ static int max17042_probe(struct i2c_client *client)
+ 		regmap_write(chip->regmap, MAX17042_CGAIN, 0x0000);
+ 		regmap_write(chip->regmap, MAX17042_MiscCFG, 0x0003);
+ 		regmap_write(chip->regmap, MAX17042_LearnCFG, 0x0007);
++	} else {
++		u32 cgain = 0, misc_cfg = 0;
++
++		if (regmap_read(chip->regmap, MAX17042_CGAIN, &cgain) == 0 &&
++		    cgain == 0)
++			regmap_write(chip->regmap, MAX17042_CGAIN, 0x0400);
++		if (regmap_read(chip->regmap, MAX17042_MiscCFG, &misc_cfg) == 0 &&
++		    misc_cfg == 0x0003)
++			regmap_write(chip->regmap, MAX17042_MiscCFG, 0x0000);
+ 	}
+ 
+ 	chip->battery = devm_power_supply_register(&client->dev, max17042_desc,

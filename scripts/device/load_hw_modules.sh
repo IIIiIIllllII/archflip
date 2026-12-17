@@ -60,8 +60,13 @@ done
 
 echo "=== BATTERY ==="
 for p in /sys/class/power_supply/*; do
-	[ -e "$p" ] && echo "$p: cap=$(cat "$p/capacity" 2>/dev/null || echo ?)% uV=$(cat "$p/voltage_now" 2>/dev/null || echo ?)"
+	[ -e "$p" ] && echo "$p: status=$(cat "$p/status" 2>/dev/null || echo ?) cap=$(cat "$p/capacity" 2>/dev/null || echo ?)% uV=$(cat "$p/voltage_now" 2>/dev/null || echo ?) uA=$(cat "$p/current_now" 2>/dev/null || echo ?)"
 done
+
+echo "=== THERMAL ==="
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -e "$z" ] && echo "$(cat "$z/type" 2>/dev/null): $(( $(cat "$z/temp" 2>/dev/null || echo 0) / 1000 ))C"
+done | head -n 8
 
 echo "=== NETWORK ==="
 ip -br link

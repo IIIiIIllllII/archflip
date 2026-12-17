@@ -79,11 +79,12 @@ def trunc_ansi(s, max_cols):
     return "".join(out)
 
 
-def bat_bar(cap):
+def bat_bar(cap, status=""):
     blocks = 5
     filled = max(0, min(blocks, round(cap / 20)))
     color = MINT if cap >= 40 else (AMBER if cap >= 20 else ROSE)
-    return f"{color}{'█' * filled}{DIM}{'░' * (blocks - filled)}{RST} {WHITE}{cap}%{RST}"
+    bolt = f"{AMBER}⚡{RST}" if status == "Charging" else ""
+    return f"{bolt}{color}{'█' * filled}{DIM}{'░' * (blocks - filled)}{RST} {WHITE}{cap}%{RST}"
 
 
 def get_soc_temp():
@@ -111,6 +112,7 @@ def render():
     now = time.strftime("%H:%M:%S")
     cap_s = read_file("/sys/class/power_supply/max170xx_battery/capacity", "0")
     cap = int(cap_s) if cap_s.isdigit() else 0
+    bat_status = read_file("/sys/class/power_supply/max170xx_battery/status", "")
     ts_ip = get_ip("tailscale0")
     wl_ip = get_ip("wlp1s0")
     load = read_file("/proc/loadavg", "0.00").split()[0]
@@ -122,7 +124,7 @@ def render():
     # Header bar
     left_hdr = f" {CYAN}{BOLD}◆ ARCHFLIP{RST}  {MUTED}{now}{RST}"
     t_str = f"{temp_pill(soc_t)}  " if soc_t is not None else ""
-    right_hdr = f"{t_str}{bat_bar(cap)} "
+    right_hdr = f"{t_str}{bat_bar(cap, bat_status)} "
     gap = max(1, inner - vis_len(left_hdr) - vis_len(right_hdr))
     hdr_line = left_hdr + (" " * gap) + right_hdr
 

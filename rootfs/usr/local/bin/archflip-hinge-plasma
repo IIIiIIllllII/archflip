@@ -114,14 +114,26 @@ def start_cover_ui():
     )
 
 
+def set_vkbd(enabled):
+    val = "true" if enabled else "false"
+    cmd = (
+        "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
+        f"qdbus6 org.kde.KWin /VirtualKeyboard org.freedesktop.DBus.Properties.Set "
+        f"org.kde.kwin.VirtualKeyboard enabled {val} >/dev/null 2>&1 || true"
+    )
+    subprocess.run(["su", "-s", "/bin/sh", "alarm", "-c", cmd], check=False)
+
+
 def on_unfold():
     stop_cover_ui()
     set_bl(COVER_BL, 4, 0)
     kscreen("output.DSI-1.enable output.DSI-1.rotation.left output.DSI-2.disable")
     set_bl(MAIN_BL, 0, 2047)
+    set_vkbd(True)
 
 
 def on_fold():
+    set_vkbd(False)
     set_bl(MAIN_BL, 4, 0)
     kscreen("output.DSI-2.enable output.DSI-2.rotation.right output.DSI-1.disable")
     set_bl(COVER_BL, 0, 255)

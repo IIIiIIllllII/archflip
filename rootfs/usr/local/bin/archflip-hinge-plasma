@@ -93,7 +93,13 @@ def start_cover_ui():
             "-p 'Appearance/Font=DejaVu Sans Mono,7,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' "
             "-e /usr/local/bin/archflip-cover-dash"
         )
-    cmd = f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} {term}"
+    inhibit = "kde-inhibit --power --screenSaver " if os.path.exists("/usr/bin/kde-inhibit") else ""
+    cmd = (
+        f"XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY={ws} "
+        f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "
+        f"systemd-inhibit --what=idle:sleep --who=archflip-cover --why='Cover workspace' "
+        f"{inhibit}{term}"
+    )
     cover_proc = subprocess.Popen(
         ["su", "-s", "/bin/sh", "alarm", "-c", cmd],
         stdout=subprocess.DEVNULL,
